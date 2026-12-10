@@ -4,6 +4,7 @@ import { Mp4Source } from "./media.js";
 import { analyzeFaces, CameraPath } from "./faces.js";
 import { Compositor } from "./compositor.js";
 import { CHANNELS, curvePoints, curveFn, isIdentity, gradeKey } from "./grade.js";
+import { matchGrade } from "./colormatch.js";
 import { renderEpisode, timelineFor, musicAt, renderFramedSource } from "./render.js";
 import { parseComments, classify, planCuts } from "./review.js";
 import { initTeam, teamEnabled, teamConfig, teamUser, teamOffline, signInPassword, signInGoogle, signOut, listTeamBrand, downloadTeamFile, uploadTeamFile, removeTeamFile,
@@ -546,7 +547,7 @@ function openGrade(role) {
   el.innerHTML = `<div class="gp-top"><b>${role === "guest" ? "Guest" : "Host"} curves</b><button class="icon-btn" data-g="close" title="Close">✕</button></div>
     <div class="gp-tabs">${CHANNELS.map((ch) => `<button data-ch="${ch}" style="--c:${CH_COLOR[ch]}">${ch.toUpperCase()}</button>`).join("")}</div>
     <canvas width="512" height="512"></canvas>
-    <div class="gp-row"><button class="btn small" data-g="resetCh">Reset channel</button><button class="btn small" data-g="resetAll">Reset all</button>
+    <div class="gp-row">${role === "guest" ? `<button class="btn small" data-g="match" title="Colour-correct the guest to look like the host">Match host</button>` : ""}<button class="btn small" data-g="resetCh">Reset channel</button><button class="btn small" data-g="resetAll">Reset all</button>
       <label class="chk" title="Show the original colours"><input type="checkbox" data-g="bypass"> Before</label></div>
     <p class="muted" style="font-size:11px;margin:6px 0 0">Click to add a point · drag to move · double-click to delete. Shown in the Final / Raw preview and in renders.</p>`;
   document.body.appendChild(el);
@@ -639,6 +640,7 @@ function openGrade(role) {
       scheduleSave(); draw(); refresh();
     }
     else if (b.dataset.g === "bypass") S.gradeBypass = b.checked;
+    else if (b.dataset.g === "match") runColorMatch().then(() => { if ($("#gradePanel") === el) draw(); });
   };
   draw();
 }
@@ -730,7 +732,7 @@ async function runFacesNow(role, file, src) {
   // turned (phone) videos are analysed upright now; the suffix skips older analyses of them
   const key = `${file.name}|${file.size}|${file.lastModified}${src.video?.rotation ? "|r" + src.video.rotation : ""}`;
   const cached = await dbGet("faces", key);
-  if (cached) { S.faces[role] = { status: "done", path: new CameraPath(cached) }; renderSources(); return; }
+  if (cached) { S.faces[role] = { status: "done", path: new CameraPath(cached) }; renderSources(); maybeAutoMatch(); return; }
   S.faces[role] = { status: "running", progress: 0 };
   renderSources();
   try {
@@ -744,6 +746,7 @@ async function runFacesNow(role, file, src) {
     toast("Face analysis failed, framing at the center (" + e.message + ")", true);
   }
   renderSources();
+  maybeAutoMatch();
 }
 
 function pathFor(role) { return S.faces[role]?.path || new CameraPath([]); }
@@ -759,6 +762,11 @@ function tcField(attrs, placeholder = "00:00:00:00") {
 function buildEpisode() {
   $("#main").innerHTML = `
   ${!window.VideoEncoder ? `<div class="notice err">This browser doesn't support video rendering (WebCodecs). Please open this page in the latest Chrome or Edge.</div>` : ""}
+  <div id="epWrap" data-step="${stepOf(S.project)}">
+  <div class="step-bar" id="stepBar">
+    <button data-act="goStep" data-step="rough"><b>1</b><span>Rough Edit</span><small>Videos, people, host intro, guest card, outro, colour</small></button>
+    <button data-act="goStep" data-step="final"><b>2</b><span>Final Edit</span><small>Removes, speed, lower thirds, titles, layouts, review notes</small></button>
+  </div>
   <div class="ep">
     <div class="ep-left">
       <div class="notice reconnect hidden" id="reconnectBar"></div>
@@ -803,7 +811,19 @@ function buildEpisode() {
           <div class="keys"><kbd>C</kbd> start a remove, <kbd>C</kbd> again to end it · <kbd>Shift</kbd>+drag to move/speed <span id="zoomLbl" class="muted"></span></div>
         </div>
       </div>
-      <div class="card"><div class="card-h"><span>Edit list</span><small id="planSum"></small></div>
+      <div class="card rough-only" id="roughCard"><div class="card-h"><span>Rough edit</span><small id="roughSum"></small></div>
+        <div class="card-b">
+          <div class="rough-list" id="roughList"></div>
+          <div class="rough-row" id="roughHostIntro"></div>
+          <div class="incl">
+            <label class="chk"><input type="checkbox" data-path="guest_card" data-bool="1"> Guest card</label>
+            <label class="chk"><input type="checkbox" data-path="end_card" data-bool="1"> Outro</label>
+          </div>
+          <div class="rough-color" id="roughColor"></div>
+          <div class="sec-foot" style="margin-top:12px"><span class="muted" style="font-size:12px;flex:1">The rough cut plays the whole conversation, with nothing removed yet.</span>
+            <button class="btn small primary" data-act="goStep" data-step="final">Next: Final Edit →</button></div>
+        </div></div>
+      <div class="card final-only"><div class="card-h"><span>Edit list</span><small id="planSum"></small></div>
         <div class="card-b">
           <div class="cat-filter" id="catFilter"></div>
           <div id="planErr"></div>
@@ -827,7 +847,8 @@ function buildEpisode() {
       <div class="card"><div class="card-h"><span>Render</span>
           <div class="render-actions">
             <button class="btn" data-act="render" data-draft="1">Draft render (low quality)</button>
-            <button class="btn primary" data-act="render">Final render</button>
+            <button class="btn primary final-only" data-act="render">Final render</button>
+            <button class="btn primary rough-only" data-act="render">Render rough cut</button>
           </div></div>
         <div class="card-b" id="renderBox"></div></div>
     </div>
@@ -850,6 +871,7 @@ function buildEpisode() {
             <label class="field">Company<input data-path="people.${r}.company"></label></div>`).join("")}</div></div></div>
 
     </div>
+  </div>
   </div>`;
   wireEpisode();
   setView(S.view || "preview");
@@ -865,11 +887,117 @@ function setPath(o, path, v) {
   if (v === null || v === undefined) delete cur[ks[ks.length - 1]]; else cur[ks[ks.length - 1]] = v;
 }
 
+// ---------------------------------------------------------------- steps
+// 1 · Rough Edit: sources, people, host intro, guest card, outro and colour; the whole conversation plays.
+// 2 · Final Edit: removes, speed-ups, moves, lower thirds, titles, layouts, Cold Open, review notes.
+const FINAL_KEYS = ["cuts", "moves", "speeds", "lower_thirds", "titles", "layouts"];
+function stepOf(p) {
+  if (p?.step === "rough" || p?.step === "final") return p.step;
+  return p && (p.intro || FINAL_KEYS.some((k) => (p[k] || []).length)) ? "final" : "rough";
+}
+const isRough = () => stepOf(S.project) === "rough";
+/** The project as the current step shows it: the rough cut leaves out everything from step 2. */
+function stepProject(p = S.project) {
+  if (stepOf(p) !== "rough") return p;
+  return { ...p, intro: null, cuts: [], moves: [], speeds: [], lower_thirds: [], titles: [], layouts: [], auto_l3: false };
+}
+function setStep(step) {
+  if (!S.project || stepOf(S.project) === step) return;
+  S.project.step = step;
+  S.project.updated = Date.now();
+  S.cutStart = null;
+  scheduleSave();
+  const w = $("#epWrap");
+  if (w) w.dataset.step = step;
+  if (S.view === "program") pgPause();
+  refresh(true);
+  renderStepBar();
+}
+function renderStepBar() {
+  const st = stepOf(S.project);
+  $$("#stepBar [data-step]").forEach((b) => b.classList.toggle("on", b.dataset.step === st));
+  const w = $("#epWrap");
+  if (w) w.dataset.step = st;
+}
+function renderRough() {
+  const box = $("#roughList");
+  if (!box) return;
+  const p = S.project, ppl = p.people || {};
+  const item = (ok, label, detail, opt = false) => `<div class="rl ${ok ? "ok" : opt ? "opt" : ""}"><i>${ok ? "✓" : opt ? "–" : ""}</i><b>${label}</b><span>${detail}</span></div>`;
+  const src = (r) => S.sources[r] ? esc(S.sources[r].name) : p.sources?.[r]?.name ? `${esc(p.sources[r].name)} · reconnect` : "Choose it under Source videos";
+  const who = (r) => ppl[r]?.name ? esc([ppl[r].name, ppl[r].company].filter(Boolean).join(" · ")) : "Add the name under People";
+  box.innerHTML = [
+    item(!!S.sources.host, "Host video", src("host")),
+    item(!!S.sources.guest, "Guest video", src("guest")),
+    item(!!S.sources.hostintro && !!p.host_intro, "Host intro video", S.sources.hostintro ? (p.host_intro ? esc(S.sources.hostintro.name) : "Not in the episode") : "Optional", true),
+    item(!!ppl.host?.name, "Host", who("host")),
+    item(!!ppl.guest?.name, "Guest", who("guest")),
+    item(p.guest_card !== false, "Guest card", p.guest_card !== false ? "On, after the host intro" : "Off", true),
+    item(p.end_card !== false, "Outro", p.end_card !== false ? "On, at the end" : "Off", true),
+  ].join("");
+  const hi = $("#roughHostIntro");
+  if (hi) {
+    const sig = p.host_intro ? "hi" : "";
+    if (hi.dataset.sig !== sig) {
+      hi.innerHTML = p.host_intro ? `<span class="muted" style="font-size:12px">Host intro trim</span>${tcField('data-path="host_intro.start" data-clock="hostintro"', "Start of file")}${tcField('data-path="host_intro.end" data-clock="hostintro"', "End of file")}` : "";
+      hi.dataset.sig = sig;
+    }
+  }
+  $("#roughSum").textContent = S.tl ? `Rough cut ${fmtTc(S.tl.duration)}` : "";
+  renderColorMatch();
+}
+function renderColorMatch() {
+  const el = $("#roughColor");
+  if (!el) return;
+  const cm = S.colorMatch, done = S.project.color_match;
+  const ready = S.sources.host && S.sources.guest;
+  let state;
+  if (cm?.running) state = `<span class="pill run">Matching colour</span><div class="bar" style="flex:1"><i style="width:${Math.round((cm.progress || 0) * 100)}%"></i></div>`;
+  else if (done && !isIdentity(S.project.grade?.guest)) state = `<span class="pill ok">Matched to host</span><span class="muted" style="font-size:12px">${done.face ? "Skin tone and overall look" : "Overall look (no face found)"}</span>`;
+  else state = `<span class="muted" style="font-size:12px">${ready ? "Make the guest camera look like the host's" : "Needs the host and guest videos"}</span>`;
+  el.innerHTML = `<div class="row" style="gap:8px;align-items:center"><b style="font-size:13px">Guest colour</b>${state}<span style="flex:1"></span>
+    <button class="btn small" data-act="matchColor" ${!ready || cm?.running ? "disabled" : ""}>${done ? "Match again" : "Match to host"}</button>
+    <button class="btn small" data-act="grade" data-role="guest" ${S.sources.guest ? "" : "disabled"}>Curves</button></div>`;
+}
+/** Colour-correct the guest camera to look like the host's; the result becomes the guest curves. */
+async function runColorMatch(auto = false) {
+  if (S.colorMatch?.running || !S.sources.host || !S.sources.guest) return;
+  const pid = S.project.id;
+  S.colorMatch = { running: true, progress: 0 };
+  renderColorMatch();
+  try {
+    const res = await matchGrade(
+      { src: S.sources.host, path: S.faces.host?.path, grade: isIdentity(S.project.grade?.host) ? null : S.project.grade.host },
+      { src: S.sources.guest, path: S.faces.guest?.path },
+      { onProgress: (p) => { if (S.colorMatch) { S.colorMatch.progress = p; renderColorMatch(); } } });
+    if (S.project?.id !== pid) return;
+    mutate((p) => {
+      p.grade = { ...(p.grade || {}), guest: res.grade };
+      p.color_match = { at: Date.now(), face: res.usedFace };
+    });
+    toast(auto ? "Guest colour matched to the host. Fine-tune it in Curves, or ⌘Z to undo." : "Guest colour matched to the host");
+  } catch (e) {
+    console.error(e);
+    toast("Colour match failed: " + e.message, true);
+  } finally {
+    S.colorMatch = null;
+    renderColorMatch();
+  }
+}
+/** First time both cameras are in and their faces are found, match the guest's colour once. */
+function maybeAutoMatch() {
+  const p = S.project;
+  if (!p || p.color_match || !isIdentity(p.grade?.guest)) return;
+  if (!S.sources.host || !S.sources.guest) return;
+  if (["host", "guest"].some((r) => S.faces[r]?.status !== "done")) return;
+  runColorMatch(true);
+}
+
 function computePlan() {
   S.tl = null; S.planErr = null;
   if (!S.sources.host) { S.planErr = "Choose the host source video"; return; }
   try {
-    S.tl = timelineFor(S.project, S.sources, S.brand.assets);
+    S.tl = timelineFor(stepProject(), S.sources, S.brand.assets);
   } catch (e) { S.planErr = e.message; }
 }
 
@@ -882,6 +1010,7 @@ function refresh(full = false) {
   }
   renderTeamTag();
   renderEditList(full);                          // build rows first so their fields get filled below
+  renderRough();
   $$("#main [data-path]").forEach((el) => {
     if (el === document.activeElement && !full) return;
     let v = getPath(p, el.dataset.path);
@@ -900,6 +1029,7 @@ function refresh(full = false) {
   const hl = $("#hiLen");
   if (hl) hl.textContent = S.tl?.hostIntroRange ? `= ${secToTc(S.tl.hostIntroRange[1] - S.tl.hostIntroRange[0])} long` : "";
   renderPlanSummary();
+  renderStepBar();
   renderRenderBox();
   renderTimeline();
 }
@@ -1899,6 +2029,7 @@ function rawBarPointer(e) {
   const at = (ev) => { const r = bar.getBoundingClientRect(); return snapF(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * dur); };
   if (e.target.closest(".sel") && S.sel && !e.shiftKey) { startMoveDrag(e, S.sel.a, S.sel.b); return true; }
   if (!e.shiftKey) return false;
+  if (isRough()) { toast("Moving footage is in step 2 · Final Edit"); return true; }
   // Shift+drag: select a part
   e.preventDefault();
   try { bar.setPointerCapture(e.pointerId); } catch {}
@@ -1927,6 +2058,7 @@ function rawBarPointer(e) {
 }
 
 function finalBarPointer(e) {
+  if ((e.shiftKey || e.altKey) && isRough()) { toast("Speed-ups and moves are in step 2 · Final Edit"); return true; }
   if (e.shiftKey && S.tl) return selectSpeedRange(e);
   if (!e.altKey || !S.tl) return false;
   const bar = $("#pgBar"), r = bar.getBoundingClientRect();
@@ -2074,7 +2206,7 @@ function renderTimeline() {
   const tl = S.tl;
   renderProgramBar();
   if (!dur) { bar.innerHTML = ""; $("#tlScale").innerHTML = ""; return; }
-  const p = S.project;
+  const p = stepProject();
   const pct = (t) => (Math.max(0, Math.min(dur, t)) / dur) * 100;
   const span = (a, b, cls, title = "", style = "") => (a === null || b === null || isNaN(a) || isNaN(b) || b <= a) ? "" :
     `<div class="r ${cls}" style="left:${pct(a)}%;width:${pct(b) - pct(a)}%;${style}" title="${esc(title)}"></div>`;
@@ -2332,6 +2464,8 @@ function wireEpisode() {
     if (act === "play") togglePlay();
     else if (act === "frame") stepFrames(Number(b.dataset.d));
     else if (act === "step") stepFrames(Number(b.dataset.d) * FPS);
+    else if (act === "goStep") setStep(b.dataset.step);
+    else if (act === "matchColor") runColorMatch();
     else if (act === "markIn") { S.markIn = masterTime(); renderMarks(); }
     else if (act === "markOut") { S.markOut = masterTime(); renderMarks(); }
     else if (act === "here" || act === "go") {
@@ -2476,7 +2610,7 @@ async function startRender(draft) {
   if (!window.VideoEncoder) return toast("This browser can't render video. Please use Chrome or Edge.", true);
   const waiting = SRC_ROLES.filter((r) => S.sources[r] && S.faces[r]?.status === "running");
   if (waiting.length) return toast("Wait for face analysis to finish before rendering", true);
-  const name = `${S.project.name || "episode"}${draft ? "_draft" : ""}.mp4`.replace(/[\\/:*?"<>|]/g, "_");
+  const name = `${S.project.name || "episode"}${isRough() ? "_rough" : ""}${draft ? "_draft" : ""}.mp4`.replace(/[\\/:*?"<>|]/g, "_");
   let writable = null;
   if (window.showSaveFilePicker) {
     try {
@@ -2494,7 +2628,7 @@ async function startRender(draft) {
   try { wake = await navigator.wakeLock?.request("screen"); } catch (e) { /* optional */ }
   try {
     const res = await renderEpisode({
-      project: S.project, sources: S.sources, assets: S.brand.assets,
+      project: stepProject(), sources: S.sources, assets: S.brand.assets,
       paths: { host: pathFor("host"), guest: pathFor("guest"), hostintro: pathFor("hostintro") },
       brand: { logo: S.brand.logo, quote: S.brand.quote, fonts: S.brand.fonts }, draft, writable, signal: abort.signal,
       onProgress: (p) => { Object.assign(S.render, p); renderRenderBox(); },
@@ -2537,6 +2671,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Escape" && S.cutStart !== null) { S.cutStart = null; renderMarks(); }
   else if (code === "KeyI" || /^[iIㅑ]$/.test(e.key)) { S.markIn = masterTime(); renderMarks(); }
   else if (code === "KeyO" || /^[oOㅐ]$/.test(e.key)) { S.markOut = masterTime(); renderMarks(); }
+  else if (isRough() && /^Key[CTL]$/.test(code)) toast("Removes, titles and lower thirds are in step 2 · Final Edit");
   else if (code === "KeyC" || /^[cCㅊ]$/.test(e.key)) cutKey();
   else if (code === "KeyT" || /^[tTㅅ]$/.test(e.key)) addTitle();
   else if (code === "KeyL" || /^[lLㅣ]$/.test(e.key)) addL3();
