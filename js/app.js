@@ -805,9 +805,9 @@ function buildEpisode() {
           <div class="trim-only"><div class="bar-label"><span id="srcBarLabel">Host intro video</span></div>
           <div class="tl-scroll" id="tlScroll"><div class="tl-inner"><div class="tl-bar" id="tlBar"></div><div class="tl-scale" id="tlScale"></div></div></div></div>
           <div class="legend edit-only">
-            <span><i style="background:var(--cut)"></i>Remove</span><span><i style="background:var(--title)"></i>Title</span>
+            <span><i style="background:var(--purple-2)"></i>Cold Open</span><span><i style="background:var(--cut)"></i>Remove</span><span><i style="background:var(--title)"></i>Title</span>
           </div>
-          <div class="keys edit-only"><kbd>C</kbd> start a remove, <kbd>C</kbd> again to end it · <kbd>T</kbd> title here <span id="zoomLbl" class="muted"></span></div>
+          <div class="keys edit-only"><kbd>C</kbd> start a remove, <kbd>C</kbd> again to end it · <kbd>T</kbd> title here · the playhead snaps to removes and titles (hold <kbd>⌘</kbd> to place it freely) <span id="zoomLbl" class="muted"></span></div>
         </div>
       </div>
       <div class="card trim-only" id="trimCard"><div class="card-h"><span>Host intro trim</span><small id="hiLen2" style="display:none"></small></div>
@@ -1675,6 +1675,7 @@ function pgEnter(idx, local) {
 
 function pgSeek(t) {
   if (!S.tl) return;
+  $("#pgBar .ph")?.classList.remove("snap");
   PG.t = Math.max(0, Math.min(S.tl.duration - 1 / 30, t));
   const idx = pgItemIndex(PG.t);
   PG.armed = null;
@@ -2053,9 +2054,9 @@ function scrubbable(bar, onPos, onClick) {
     let moved = false;
     bar.setPointerCapture(e.pointerId);
     const at = (ev) => { const r = bar.getBoundingClientRect(); return Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)); };
-    onPos(at(e));
-    let raf = 0, last = null;
-    const move = (ev) => { if (Math.abs(ev.clientX - x0) > 4) moved = true; last = at(ev); if (!raf) raf = requestAnimationFrame(() => { raf = 0; onPos(last); }); };
+    onPos(at(e), e);
+    let raf = 0, last = null, lastEv = null;
+    const move = (ev) => { if (Math.abs(ev.clientX - x0) > 4) moved = true; last = at(ev); lastEv = ev; if (!raf) raf = requestAnimationFrame(() => { raf = 0; onPos(last, lastEv); }); };
     const up = (ev) => { if (!moved && onClick && ev.type === "pointerup") onClick(at(ev), x0, y0); bar.removeEventListener("pointermove", move); bar.removeEventListener("pointerup", up); bar.removeEventListener("pointercancel", up); };
     bar.addEventListener("pointermove", move);
     bar.addEventListener("pointerup", up);
@@ -2338,6 +2339,30 @@ function dragTrimHandle(handle, e) {
   handle.addEventListener("pointercancel", up);
 }
 
+/** Edit points on the Final Preview: start/end, removes and title slides. */
+function snapPoints() {
+  const tl = S.tl;
+  if (!tl) return [];
+  const pts = [0, tl.duration];
+  const co = S.project.intro;
+  if (co) for (const v of [co.start, co.end]) { const x = tcToSec(v); if (Number.isFinite(x)) pts.push(tl.toOut(x)); }
+  for (const it of tl.items) if (it.kind === "title") pts.push(it.outStart, it.outEnd);
+  for (const c of S.project.cuts || []) {
+    if (isSpeedCut(c)) continue;
+    const a = tcToSec(c.start);
+    if (Number.isFinite(a)) pts.push(tl.toOut(a));
+  }
+  return pts;
+}
+/** The edit point within ~8 px of output time t, or null. */
+function snapPoint(t) {
+  const bar = $("#pgBar");
+  if (!bar || !S.tl) return null;
+  const tol = (8 / Math.max(1, bar.getBoundingClientRect().width)) * S.tl.duration;
+  let best = null;
+  for (const p of snapPoints()) if (Math.abs(p - t) <= tol && (best === null || Math.abs(p - t) < Math.abs(best - t))) best = p;
+  return best === null ? null : Math.round(best * FPS) / FPS;
+}
 function renderProgramBar() {
   const bar = $("#pgBar");
   if (!bar) return;
@@ -2346,9 +2371,20 @@ function renderProgramBar() {
   const D = tl.duration;
   const pct = (t) => (t / D) * 100;
   // only what step 3 edits is marked: Cold Open, title slides and removes; everything else is plain footage
-  const color = (it) => it.kind === "title" ? "var(--title)" : it.part === "intro" ? "var(--purple-2)" : "var(--pg-plain, #B8BCD3)";
-  const label = (it) => it.kind === "title" ? it.text : it.part === "intro" ? "Cold Open" : "";
+  const color = (it) => it.kind === "title" ? "color-mix(in srgb, var(--title) 22%, #fff)" : "var(--pg-plain, #B8BCD3)";
+  const label = () => "";                                 // marks below carry the names
   let html = tl.items.map((it) => `<div class="blk" style="left:${pct(it.outStart)}%;width:${pct(it.duration)}%;background:${color(it)}" title="${esc(label(it) || "")}${label(it) ? " · " : ""}${fmtTc(it.outStart)}">${it.duration / D > 0.06 ? `<span>${esc(label(it))}</span>` : ""}</div>`).join("");
+  // Cold Open: the part of the conversation it is taken from, as a purple band
+  const co = S.project.intro;
+  if (co) {
+    const a = tcToSec(co.start), b = tcToSec(co.end);
+    if (Number.isFinite(a) && Number.isFinite(b) && b > a) {
+      const x1 = tl.toOut(a), x2 = tl.toOut(b);
+      if (x2 > x1) html += `<div class="co" style="left:${pct(x1)}%;width:${pct(x2) - pct(x1)}%" title="Cold Open ${esc(co.start)} → ${esc(co.end)}"></div>`;
+    }
+  }
+  // title slides: a navy line like the removes
+  for (const it of tl.items) if (it.kind === "title") html += `<div class="mk ttl" style="left:${pct(it.outStart)}%" title="Title · ${esc(it.text)} · ${fmtTc(it.outStart)}"></div>`;
   // removes: a red line where each removed part used to be
   const seen = new Set();
   for (const c of S.project.cuts || []) {
@@ -2587,17 +2623,13 @@ function wireEpisode() {
     vid().pause();
     seekMaster(u * dur);
   });
-  scrubbable($("#pgBar"), (u) => {
+  scrubbable($("#pgBar"), (u, ev) => {
     if (!S.tl) return;
     if (S.view !== "program") setView("program");
     pgPause();
-    pgSeek(u * S.tl.duration);
-  });
-  $("#pgBar").addEventListener("dblclick", (e) => {     // double-click: speed for that segment
-    if (!S.tl || e.altKey) return;
-    const r = $("#pgBar").getBoundingClientRect();
-    const seg = segmentAt(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * S.tl.duration);
-    if (seg) openSpeedPop([{ a: seg.a, b: seg.b }], e.clientX, e.clientY, seg.speed, `${fmtTc(seg.oa)} → ${fmtTc(seg.ob)}`);
+    const t = u * S.tl.duration, s = ev?.metaKey ? null : snapPoint(t);   // hold ⌘ to place it freely
+    pgSeek(s ?? t);
+    $("#pgBar .ph")?.classList.toggle("snap", s !== null);
   });
   $("#tlBar")._intercept = rawBarPointer;
   $("#pgBar")._intercept = finalBarPointer;

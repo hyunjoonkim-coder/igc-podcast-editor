@@ -12,7 +12,7 @@
   --move: #12A594;
   --cut-soft: rgba(229, 72, 77, .18);
   --l3: #0E8FD8;
-  --title: #361678;
+  --title: #0E9F8A;
   --mark: #F2A900;
   --ok: #1A9E5C;
   --radius: 10px;
@@ -484,3 +484,11 @@ textarea.grow-lines { resize: none; line-height: 1.35; display: block; }
 #epWrap[data-step="setup"] .mic-row { display: none !important; }
 /* minimal time marks under the Final Preview */
 #pgScale { font-family: inherit; font-size: 10px; color: color-mix(in srgb, var(--muted) 75%, transparent); margin-top: 3px; letter-spacing: .02em; }
+.pg-bar .ph.snap { box-shadow: 0 0 0 2px color-mix(in srgb, var(--purple-2) 45%, transparent); }
+/* Final Preview marks: Cold Open band, title and remove lines */
+.pg-bar .co { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--purple-2) 28%, transparent); border-left: 3px solid var(--purple-2); border-right: 3px solid var(--purple-2); z-index: 1; pointer-events: none; overflow: hidden; }
+.pg-bar .co span { position: absolute; left: 5px; bottom: 3px; font-size: 10px; font-weight: 700; color: var(--purple); white-space: nowrap; }
+.pg-bar .mk { position: absolute; top: 0; bottom: 0; width: 3px; transform: translateX(-1.5px); z-index: 2; pointer-events: none; }
+.pg-bar .mk.ttl { background: var(--title); }
+.pg-bar .mk span { position: absolute; left: 5px; top: 3px; font-size: 10px; font-weight: 700; color: var(--title); white-space: nowrap; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.pg-bar .cutpt { pointer-events: none; }
