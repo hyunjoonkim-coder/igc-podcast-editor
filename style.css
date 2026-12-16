@@ -99,7 +99,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--purple-soft
 input.invalid { border-color: var(--cut); background: #FFF5F5; }
 input.tc { font-family: var(--mono); font-size: 13px; width: 120px; flex: none; }
 label.field { display: block; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
-label.field > input, label.field > select { margin-top: 3px; color: var(--ink); font-size: 14px; }
+label.field > input, label.field > select, label.field > textarea { margin-top: 3px; color: var(--ink); font-size: 14px; font-family: inherit; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
 .card-h {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -475,9 +475,12 @@ textarea.grow-lines { resize: none; line-height: 1.35; display: block; }
 @media (max-width: 700px) { .step-bar button small { display: none; } }
 .pg-bar .pend { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--cut) 40%, transparent); border: 1px solid var(--cut); pointer-events: none; z-index: 3; }
 /* step 3: the right column only keeps the mic levels; no timecodes under the Final Preview bar */
-#epWrap[data-step="edit"] .upload > :not(.u-top):not(.mic-row), #epWrap[data-step="edit"] .src-full, #epWrap[data-step="edit"] #pgScale { display: none !important; }
+#epWrap[data-step="edit"] .upload > :not(.u-top):not(.mic-row), #epWrap[data-step="edit"] .src-full { display: none !important; }
 #epWrap[data-step="edit"] .upload { padding-bottom: 6px; }
 /* step 1: no curves, replace, export or level reset on loaded videos (drop a file on the box to swap it) */
 #epWrap[data-step="setup"] .src-x { display: none !important; }
 #epWrap[data-step="trim"] #tlScale { display: none !important; }
 #epWrap[data-step="trim"] .trim-h span { display: none; }
+#epWrap[data-step="setup"] .mic-row { display: none !important; }
+/* minimal time marks under the Final Preview */
+#pgScale { font-family: inherit; font-size: 10px; color: color-mix(in srgb, var(--muted) 75%, transparent); margin-top: 3px; letter-spacing: .02em; }

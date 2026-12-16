@@ -790,7 +790,7 @@ function buildEpisode() {
           <button class="icon-btn" data-act="play" id="playBtn" title="Play/Pause (Space)">▶</button>
           <button class="icon-btn" data-act="frame" data-d="1" title="Forward 1 frame (→)">›</button>
           <button class="icon-btn" data-act="step" data-d="1" title="Forward 1 second (Shift+→)">»</button>
-          <select id="rateSel" class="rate-sel" title="Playback speed for reviewing raw footage (does not change the edit)">
+          <select id="rateSel" class="rate-sel" title="Viewing speed for watching quickly (does not change the edit)">
             ${RAW_RATES.map((r) => `<option value="${r}">${r}×</option>`).join("")}
           </select>
           <span class="marks" id="marks"></span>
@@ -806,7 +806,6 @@ function buildEpisode() {
           <div class="tl-scroll" id="tlScroll"><div class="tl-inner"><div class="tl-bar" id="tlBar"></div><div class="tl-scale" id="tlScale"></div></div></div></div>
           <div class="legend edit-only">
             <span><i style="background:var(--cut)"></i>Remove</span><span><i style="background:var(--title)"></i>Title</span>
-            <span class="muted">The host intro, guest card, Cold Open, lower thirds and outro are added in the render.</span>
           </div>
           <div class="keys edit-only"><kbd>C</kbd> start a remove, <kbd>C</kbd> again to end it · <kbd>T</kbd> title here <span id="zoomLbl" class="muted"></span></div>
         </div>
@@ -852,9 +851,10 @@ function buildEpisode() {
             <label class="field">Name<input data-path="people.${r}.name"></label>
             <label class="field">Job title<textarea class="grow-lines" rows="1" data-path="people.${r}.title" title="Press Enter for a second line"></textarea></label>
             <label class="field">Company<input data-path="people.${r}.company"></label></div>`).join("")}</div></div></div>
+      <div class="card sec setup-only"><div class="card-h"><span>Guest colour</span><small>Matched to the host camera</small></div>
+        <div class="card-b" id="roughColor"></div></div>
       <div class="card sec setup-only" id="setupCard"><div class="card-b">
-        <div class="rough-color" id="roughColor"></div>
-        <div class="sec-foot" style="margin-top:12px"><span class="muted" style="font-size:12px;flex:1" id="setupMsg"></span>
+        <div class="sec-foot"><span class="muted" style="font-size:12px;flex:1" id="setupMsg"></span>
           <button class="btn primary" data-act="setupNext">Next: trim the host intro →</button></div>
       </div></div>
 
@@ -974,13 +974,14 @@ function renderColorMatch() {
   if (!el) return;
   const cm = S.colorMatch, done = S.project.color_match;
   const ready = S.sources.host && S.sources.guest;
-  let state;
-  if (cm?.running) state = `<span class="pill run">Matching colour</span><div class="bar" style="flex:1"><i style="width:${Math.round((cm.progress || 0) * 100)}%"></i></div>`;
-  else if (done && !isIdentity(S.project.grade?.guest)) state = `<span class="pill ok">Matched to host</span><span class="muted" style="font-size:12px">${done.face ? "Skin tone and overall look" : "Overall look (no face found)"}</span>`;
-  else state = `<span class="muted" style="font-size:12px">${ready ? "Make the guest camera look like the host's" : "Needs the host and guest videos"}</span>`;
-  el.innerHTML = `<div class="row" style="gap:8px;align-items:center"><b style="font-size:13px">Guest colour</b>${state}<span style="flex:1"></span>
-    <button class="btn small" data-act="matchColor" ${!ready || cm?.running ? "disabled" : ""}>${done ? "Match again" : "Match to host"}</button>
-    </div>`;
+  // its own card (like People): one line of detail, a status pill, a small button
+  const detail = cm?.running ? "Comparing the guest camera with the host's" : done && !isIdentity(S.project.grade?.guest)
+    ? (done.face ? "Matched to the host's skin tone and overall look" : "Matched to the host's overall look (no face found)")
+    : ready ? "Makes the guest camera look like the host's" : "Needs the host and guest videos";
+  const pill = cm?.running ? `<div class="face-row"><span class="pill run">Matching colour</span><div class="bar"><i style="width:${Math.round((cm.progress || 0) * 100)}%"></i></div><span>${Math.round((cm.progress || 0) * 100)}%</span></div>`
+    : done && !isIdentity(S.project.grade?.guest) ? `<div class="face-row"><span class="pill ok">Matched to host</span></div>` : "";
+  el.innerHTML = `<div class="muted" style="font-size:12px">${detail}</div>${pill}
+    <div class="row" style="gap:6px;margin-top:8px"><button class="btn small" data-act="matchColor" ${!ready || cm?.running ? "disabled" : ""}>${done ? "Match again" : "Match to host"}</button></div>`;
 }
 /** Colour-correct the guest camera to look like the host's; the result becomes the guest curves. */
 async function runColorMatch(auto = false) {
@@ -1418,7 +1419,7 @@ function renderRenderBox() {
       ${o.blob ? `<button class="btn small" data-act="dlOut">Download</button>` : ""}
       <button class="btn small" data-act="dlChapters">Chapters .txt</button></div>`;
   }
-  if (!html) html = `<div class="empty">Final renders are 1920×1080 H.264 MP4. In Chrome/Edge you pick where to save first, and the video is written straight to that file while it renders.</div>`;
+  if (!html) html = `<div class="empty">Final renders are 1920×1080 H.264 MP4. The host intro, guest card, Cold Open, lower thirds and outro are added in the render.</div>`;
   box.innerHTML = html;
 }
 
@@ -1458,11 +1459,11 @@ function seekMaster(t) {
 }
 
 // raw-footage review speed (playback only, never part of the edit)
-const RAW_RATES = [1, 1.25, 1.5, 2, 3, 4];
+const RAW_RATES = [1, 1.5, 2, 3];            // viewing speed only: never changes the edit
 let rawRate = 1;
 try { rawRate = RAW_RATES.includes(Number(localStorage.igc_rate)) ? Number(localStorage.igc_rate) : 1; } catch {}
 function applyRate() {
-  const r = S.view === "program" ? 1 : rawRate;
+  const r = rawRate;
   for (const el of [vid(), gvid(), mvid()]) {
     if (!el) continue;
     el.preservesPitch = true;
@@ -1470,7 +1471,16 @@ function applyRate() {
     el.playbackRate = r;
   }
   const sel = $("#rateSel");
-  if (sel) { sel.value = String(rawRate); sel.hidden = S.view === "program"; }
+  if (sel) { sel.value = String(rawRate); sel.hidden = false; }
+  pgApplyRate();
+}
+/** Final Preview players run at the viewing speed (times any sped-up range). */
+function pgApplyRate() {
+  if (!S.tl || PG.idx < 0) return;
+  const it = S.tl.items[PG.idx];
+  const base = it?.kind === "footage" && it.src !== "hostintro" ? it.speed || 1 : 1;
+  for (const i of [0, 1]) for (const k of ["h", "g"]) { const el = pgEl(k, i); if (el) { el.preservesPitch = true; el.playbackRate = base * rawRate; } }
+  for (const el of [pgEl("i"), pgEl("b"), pgEl("o"), pgEl("t"), mvid()]) if (el) { el.preservesPitch = true; el.playbackRate = rawRate; }
 }
 document.addEventListener("change", (e) => {
   if (e.target.id !== "rateSel") return;
@@ -1634,6 +1644,7 @@ function pgArmNext() {
 function pgEnter(idx, local) {
   const it = S.tl.items[idx];
   PG.idx = idx;
+  pgApplyRate();
   if (it.src === "hostintro") {
     const e = pgEl("i");
     pgPauseAll([e, pgEl("b")]);
@@ -1645,7 +1656,7 @@ function pgEnter(idx, local) {
     if (PG.armed && PG.armed.idx === idx && local < 0.05) PG.pair = PG.armed.pair;
     cuePair(PG.pair, it, local);
     const h = pgEl("h", PG.pair), g = pgEl("g", PG.pair);
-    for (const el of [h, g]) { el.preservesPitch = true; el.playbackRate = it.speed || 1; }   // sped-up ranges
+    pgApplyRate();                                          // sped-up ranges x viewing speed
     pgPauseAll([h, g, pgEl("b")]);
     if (PG.playing) { h.play().catch(() => {}); if (S.urls.guest) g.play().catch(() => {}); }
     pgArmNext();
@@ -1712,9 +1723,9 @@ function pgTick() {
     // keep the other camera of the pair locked to this one
     const other = role === "guest" ? pgEl("h", PG.pair) : pgEl("g", PG.pair);
     const want = role === "guest" ? el.currentTime - off() : el.currentTime + off();
-    follow(other, want, it.speed || 1, !el.paused);
+    follow(other, want, (it.speed || 1) * rawRate, !el.paused);
   } else {
-    PG.t += (now - PG.wall) / 1000;
+    PG.t += ((now - PG.wall) / 1000) * rawRate;
   }
   PG.wall = now;
   if (PG.t >= it.outEnd - 1 / 60) {
@@ -2356,8 +2367,9 @@ function renderProgramBar() {
     html += `<div class="pend" style="left:${pct(lo)}%;width:${Math.max(0.2, pct(hi) - pct(lo))}%" title="Remove (press C at the end)"></div>`;
   }
   bar.innerHTML = html + `<div class="ph"></div>`;
-  const nP = 6 * S.zoom;
-  $("#pgScale").innerHTML = Array.from({ length: nP + 1 }, (_, i) => `<span>${fmtTc((D * i) / nP).slice(0, 8)}</span>`).join("");
+  const nP = 4 * S.zoom;
+  const mmss = (t) => { const x = Math.round(t); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, "0")}`; };
+  $("#pgScale").innerHTML = Array.from({ length: nP + 1 }, (_, i) => `<span>${mmss((D * i) / nP)}</span>`).join("");
 }
 
 // ---------------------------------------------------------------- UI -> state
