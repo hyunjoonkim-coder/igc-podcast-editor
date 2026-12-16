@@ -254,7 +254,7 @@ table.plan td.tcc { font-family: var(--mono); font-size: 12px; white-space: nowr
 .pg-bar .blk { position: absolute; top: 0; bottom: 0; border-right: 1px solid rgba(255,255,255,.7); color: #fff; font-size: 10px; font-weight: 700; overflow: hidden; white-space: nowrap; }
 .pg-bar .blk span { position: absolute; left: 5px; top: 4px; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
 .pg-bar .gc { position: absolute; bottom: 0; height: 8px; background: var(--lav, #A79BFF); }
-.pg-bar .cutpt { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--cut); transform: translateX(-1px); }
+.pg-bar .cutpt { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--cut); transform: translateX(-1.5px); z-index: 2; }
 .pg-bar .m.l3 { position: absolute; top: 14px; width: 2px; height: 22px; background: var(--l3); }
 .pg-bar .ph, .tl-bar .ph { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); pointer-events: none; box-shadow: 0 0 0 1px rgba(255,255,255,.6); }
 .tl-bar { cursor: ew-resize; touch-action: none; }
@@ -451,7 +451,16 @@ textarea.grow-lines { resize: none; line-height: 1.35; display: block; }
 .step-bar button:hover { border-color: var(--purple-2); }
 .step-bar button.on { border-color: var(--purple); background: var(--purple-soft); box-shadow: inset 0 0 0 1px var(--purple); }
 .step-bar button.on b { background: var(--purple); color: #fff; }
-#epWrap[data-step="rough"] .final-only, #epWrap[data-step="final"] .rough-only { display: none !important; }
+#epWrap[data-step="setup"] .trim-only, #epWrap[data-step="setup"] .edit-only,
+#epWrap[data-step="trim"] .setup-only, #epWrap[data-step="trim"] .edit-only,
+#epWrap[data-step="edit"] .setup-only, #epWrap[data-step="edit"] .trim-only { display: none !important; }
+#epWrap[data-step="setup"] .ep { grid-template-columns: minmax(0, 760px); justify-content: center; }
+#epWrap[data-step="setup"] .ep-left { display: none; }
+#epWrap[data-step="trim"] .ep { grid-template-columns: minmax(0, 900px); justify-content: center; }
+#epWrap[data-step="trim"] .ep-right { display: none; }
+#epWrap[data-step="edit"] .edit-gap { margin-top: 10px; }
+.step-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.step-bar button.done b { background: var(--purple-soft); color: var(--purple); }
 .rough-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 14px; margin-bottom: 12px; }
 .rl { display: grid; grid-template-columns: 20px auto 1fr; gap: 8px; align-items: baseline; font-size: 13px; min-width: 0; }
 .rl i { font-style: normal; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--line); display: grid; place-items: center; font-size: 11px; align-self: center; }
@@ -464,3 +473,7 @@ textarea.grow-lines { resize: none; line-height: 1.35; display: block; }
 .rough-color .bar { height: 6px; background: var(--bg); border-radius: 3px; overflow: hidden; min-width: 80px; }
 .rough-color .bar i { display: block; height: 100%; background: var(--purple); }
 @media (max-width: 700px) { .step-bar button small { display: none; } }
+.pg-bar .pend { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--cut) 40%, transparent); border: 1px solid var(--cut); pointer-events: none; z-index: 3; }
+/* step 3: the right column only keeps the mic levels; no timecodes under the Final Preview bar */
+#epWrap[data-step="edit"] .upload > :not(.u-top):not(.mic-row), #epWrap[data-step="edit"] .src-full, #epWrap[data-step="edit"] #pgScale { display: none !important; }
+#epWrap[data-step="edit"] .upload { padding-bottom: 6px; }

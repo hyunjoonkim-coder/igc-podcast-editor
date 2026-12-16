@@ -764,8 +764,9 @@ function buildEpisode() {
   ${!window.VideoEncoder ? `<div class="notice err">This browser doesn't support video rendering (WebCodecs). Please open this page in the latest Chrome or Edge.</div>` : ""}
   <div id="epWrap" data-step="${stepOf(S.project)}">
   <div class="step-bar" id="stepBar">
-    <button data-act="goStep" data-step="rough"><b>1</b><span>Rough Edit</span><small>Videos, guest name, host intro trim, guest card, outro, colour</small></button>
-    <button data-act="goStep" data-step="final"><b>2</b><span>Final Edit</span><small>Cuts, Cold Open, title slides</small></button>
+    <button data-act="goStep" data-step="setup"><b>1</b><span>Videos &amp; names</span><small>Host, guest and host intro videos · names for the lower thirds</small></button>
+    <button data-act="goStep" data-step="trim"><b>2</b><span>Host intro trim</span><small>Where the host intro starts and ends</small></button>
+    <button data-act="goStep" data-step="edit"><b>3</b><span>Edit &amp; render</span><small>Cold Open, cuts and title slides, then render</small></button>
   </div>
   <div class="ep">
     <div class="ep-left">
@@ -793,86 +794,73 @@ function buildEpisode() {
           </select>
           <span class="marks" id="marks"></span>
           <span style="flex:1"></span>
-          <div class="seg-toggle" id="viewToggle">
+          <div class="seg-toggle" id="viewToggle" style="display:none">
             <button data-view="program" title="Play the edited episode with cuts, intro, titles and outro">Final</button><button data-view="preview" title="Raw playhead, drawn as it will look">Raw</button><button data-view="host">Host</button><button data-view="guest">Guest</button><button data-view="hostintro">Host intro</button>
           </div>
         </div>
         <div class="tl">
-          <div class="bar-label">Final Preview</div>
-          <div class="tl-scroll" id="pgScroll"><div class="tl-inner"><div class="pg-bar" id="pgBar"></div><div class="tl-scale" id="pgScale"></div></div></div>
-          <div class="bar-label" style="margin-top:10px"><span id="srcBarLabel">Raw Footage</span></div>
-          <div class="tl-scroll" id="tlScroll"><div class="tl-inner"><div class="tl-bar" id="tlBar"></div><div class="tl-scale" id="tlScale"></div></div></div>
-          <div class="legend">
-            <span><i style="background:var(--purple-2)"></i>Cold Open</span><span><i style="background:#5E8FD0"></i>Host intro</span><span><i style="background:var(--cut)"></i>Remove</span><span><i style="background:#E8A317"></i>Speed up</span><span><i style="background:var(--move)"></i>Move</span>
-            <span><i style="background:var(--title)"></i>Title</span><span><i style="background:var(--l3)"></i>L3</span>
-            <span><i style="background:#9BB4D6"></i>Host only</span><span><i style="background:#E0B3C8"></i>Guest only</span><span><i style="background:var(--purple-2)"></i>Split</span>
-            <span><i style="background:#1E0A4E"></i>Intro</span><span><i style="background:#8C8FA3"></i>Outro</span>
+          <div class="edit-only"><div class="bar-label">Final Preview</div>
+          <div class="tl-scroll" id="pgScroll"><div class="tl-inner"><div class="pg-bar" id="pgBar"></div><div class="tl-scale" id="pgScale"></div></div></div></div>
+          <div class="trim-only"><div class="bar-label"><span id="srcBarLabel">Host intro video</span></div>
+          <div class="tl-scroll" id="tlScroll"><div class="tl-inner"><div class="tl-bar" id="tlBar"></div><div class="tl-scale" id="tlScale"></div></div></div></div>
+          <div class="legend edit-only">
+            <span><i style="background:var(--purple-2)"></i>Cold Open</span><span><i style="background:var(--cut)"></i>Remove</span><span><i style="background:var(--title)"></i>Title</span>
           </div>
-          <div class="keys"><kbd>C</kbd> start a remove, <kbd>C</kbd> again to end it · <kbd>Shift</kbd>+drag to move/speed <span id="zoomLbl" class="muted"></span></div>
+          <div class="keys edit-only"><kbd>C</kbd> start a remove, <kbd>C</kbd> again to end it · <kbd>T</kbd> title here <span id="zoomLbl" class="muted"></span></div>
         </div>
       </div>
-      <div class="card rough-only" id="roughCard"><div class="card-h"><span>Rough edit</span><small id="roughSum"></small></div>
+      <div class="card trim-only" id="trimCard"><div class="card-h"><span>Host intro trim</span><small id="hiLen2"></small></div>
+        <div class="card-b" id="trimBody"></div></div>
+      <div class="card edit-only"><div class="card-h"><span>Edit list</span><small id="planSum" style="display:none"></small></div>
         <div class="card-b">
-          <div class="rough-list" id="roughList"></div>
-          <div class="rough-row" id="roughHostIntro"></div>
-          <div class="incl">
-            <label class="chk"><input type="checkbox" data-path="guest_card" data-bool="1"> Guest card</label>
-            <label class="chk"><input type="checkbox" data-path="end_card" data-bool="1"> Outro</label>
-          </div>
-          <div class="rough-color" id="roughColor"></div>
-          <div class="sec-foot" style="margin-top:12px"><span class="muted" style="font-size:12px;flex:1">The rough cut plays the whole conversation, with nothing removed yet.</span>
-            <button class="btn small primary" data-act="goStep" data-step="final">Next: Final Edit →</button></div>
-        </div></div>
-      <div class="card final-only"><div class="card-h"><span>Edit list</span><small id="planSum"></small></div>
-        <div class="card-b">
-          <div class="cat-filter" id="catFilter"></div>
+          <div class="cat-filter" id="catFilter" style="display:none"></div>
           <div id="planErr"></div>
           <div id="editList" class="edit-list"></div>
-          <div class="incl">
-            <label class="chk"><input type="checkbox" data-path="guest_card" data-bool="1"> Guest card</label>
-            <label class="chk"><input type="checkbox" data-path="end_card" data-bool="1"> Outro</label>
-          </div>
           <div class="sec-foot" style="margin-top:10px">
             <button class="btn small" data-act="addCut">+ Remove</button>
             <button class="btn small" data-act="addTitle">+ Title</button>
             <button class="btn small" data-act="addIntro" id="addIntroBtn">+ Cold Open</button>
-            <button class="btn small" data-act="addHostIntro" id="addHostIntroBtn">+ Host intro</button>
+            <button class="btn small" data-act="addHostIntro" id="addHostIntroBtn" hidden>+ Host intro</button>
             <span style="flex:1"></span>
             <button class="btn small" data-act="reviewImport" title="Paste the review comments on the original video: Cut comments are removed automatically">Paste review comments</button>
             <button class="btn small" data-act="reviewReport" id="reviewReportBtn" hidden>Last review import</button>
           </div>
         </div></div>
-      <div class="card"><div class="card-h"><span>Render</span>
+      <div class="card edit-only"><div class="card-h"><span>Render</span>
           <div class="render-actions">
             <button class="btn" data-act="render" data-draft="1">Draft render (low quality)</button>
-            <button class="btn primary final-only" data-act="render">Final render</button>
-            <button class="btn primary rough-only" data-act="render">Render rough cut</button>
+            <button class="btn primary" data-act="render">Final render</button>
           </div></div>
         <div class="card-b" id="renderBox"></div></div>
     </div>
 
     <div class="ep-right" id="editor">
-      <div class="card sec"><div class="card-h"><span>Source videos</span></div>
+      <div class="card sec"><div class="card-h"><span class="setup-only">Source videos</span><span class="edit-only">Mic levels</span></div>
         <div class="card-b">
           <div class="upload" id="src_host"></div>
           <div class="upload" id="src_guest"></div>
           <div class="upload" id="src_hostintro"></div>
-          <div class="row"><span class="muted" style="font-size:12px;flex:1">Offset</span>
+          <div class="row src-full"><span class="muted" style="font-size:12px;flex:1">Offset</span>
             <input type="number" step="0.01" style="width:96px" data-path="sources.guest.offset" data-num="1"></div>
         </div></div>
 
-      <div class="card sec"><div class="card-h"><span>People</span><small>Lower thirds · split-screen labels</small></div>
+      <div class="card sec setup-only"><div class="card-h"><span>People</span><small>Lower thirds · split-screen labels</small></div>
         <div class="card-b"><div class="grid2">${ROLES.map((r) => `
           <div class="person"><h4>${r === "host" ? "Host" : "Guest"}</h4>
             <label class="field">Name<input data-path="people.${r}.name"></label>
             <label class="field">Job title<textarea class="grow-lines" rows="1" data-path="people.${r}.title" title="Press Enter for a second line"></textarea></label>
             <label class="field">Company<input data-path="people.${r}.company"></label></div>`).join("")}</div></div></div>
+      <div class="card sec setup-only" id="setupCard"><div class="card-b">
+        <div class="rough-color" id="roughColor"></div>
+        <div class="sec-foot" style="margin-top:12px"><span class="muted" style="font-size:12px;flex:1" id="setupMsg"></span>
+          <button class="btn primary" data-act="setupNext">Next: trim the host intro →</button></div>
+      </div></div>
 
     </div>
   </div>
   </div>`;
   wireEpisode();
-  setView(S.view || "preview");
+  setView(viewForStep(stepOf(S.project)) || S.view || "preview");
   setZoom(S.zoom || 1);
 }
 
@@ -886,63 +874,93 @@ function setPath(o, path, v) {
 }
 
 // ---------------------------------------------------------------- steps
-// 1 · Rough Edit: sources, people, host intro, guest card, outro and colour; the whole conversation plays.
-// 2 · Final Edit: removes, speed-ups, moves, lower thirds, titles, layouts, Cold Open, review notes.
+// 1 · Videos & names  2 · Host intro trim  3 · Edit & render (Cold Open, cuts, title slides).
+// The host intro, guest card, outro and lower thirds are put in automatically.
 const FINAL_KEYS = ["cuts", "moves", "speeds", "lower_thirds", "titles", "layouts"];
+const STEPS = ["setup", "trim", "edit"];
 function stepOf(p) {
-  if (p?.step === "rough" || p?.step === "final") return p.step;
-  return p && (p.intro || FINAL_KEYS.some((k) => (p[k] || []).length)) ? "final" : "rough";
+  const st = p?.step;
+  if (STEPS.includes(st)) return st;
+  if (st === "rough" || st === "final") return "edit";         // episodes from the two-step version
+  return p && (p.intro || p.sources?.host?.name || FINAL_KEYS.some((k) => (p[k] || []).length)) ? "edit" : "setup";
 }
-const isRough = () => stepOf(S.project) === "rough";
-/** The project as the current step shows it: the rough cut leaves out everything from step 2. */
-function stepProject(p = S.project) {
-  if (stepOf(p) !== "rough") return p;
-  return { ...p, intro: null, cuts: [], moves: [], speeds: [], lower_thirds: [], titles: [], layouts: [] };
+const notEdit = () => stepOf(S.project) !== "edit";
+const stepProject = (p = S.project) => p;
+function viewForStep(st) {
+  if (st === "trim") return S.sources.hostintro ? "hostintro" : null;
+  if (st === "edit") return "program";
+  return null;
 }
 function setStep(step) {
-  if (!S.project || stepOf(S.project) === step) return;
-  S.project.step = step;
-  S.project.updated = Date.now();
+  if (!S.project || !STEPS.includes(step)) return;
+  if (stepOf(S.project) !== step) {
+    S.project.step = step;
+    S.project.updated = Date.now();
+    scheduleSave();
+  }
   S.cutStart = null;
-  scheduleSave();
-  const w = $("#epWrap");
-  if (w) w.dataset.step = step;
+  closeGrade();
   if (S.view === "program") pgPause();
-  refresh(true);
+  vid()?.pause();
   renderStepBar();
+  const v = viewForStep(step);
+  if (v && S.view !== v) setView(v);
+  refresh(true);
+  $("#main").scrollTop = 0;
 }
 function renderStepBar() {
   const st = stepOf(S.project);
-  $$("#stepBar [data-step]").forEach((b) => b.classList.toggle("on", b.dataset.step === st));
+  $$("#stepBar [data-step]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.step === st);
+    b.classList.toggle("done", STEPS.indexOf(b.dataset.step) < STEPS.indexOf(st));
+  });
   const w = $("#epWrap");
   if (w) w.dataset.step = st;
 }
+/** What step 1 still needs before going on. */
+function setupMissing() {
+  const p = S.project, miss = [];
+  if (!S.sources.host) miss.push(p.sources?.host?.name ? "reconnect the host video" : "the host video");
+  if (!S.sources.guest) miss.push(p.sources?.guest?.name ? "reconnect the guest video" : "the guest video");
+  if (!p.people?.guest?.name) miss.push("the guest's name");
+  return miss;
+}
+function setupNext() {
+  const miss = setupMissing();
+  if (miss.length) return toast("Add " + miss.join(", ") + " first", true);
+  if (!S.sources.hostintro) { toast("No host intro video, so the episode starts with the guest card"); return setStep("edit"); }
+  if (!S.project.host_intro) mutate((p) => { p.host_intro = { seq: nextSeq() }; });
+  setStep("trim");
+}
 function renderRough() {
-  const box = $("#roughList");
-  if (!box) return;
-  const p = S.project, ppl = p.people || {};
-  const item = (ok, label, detail, opt = false) => `<div class="rl ${ok ? "ok" : opt ? "opt" : ""}"><i>${ok ? "✓" : opt ? "–" : ""}</i><b>${label}</b><span>${detail}</span></div>`;
-  const src = (r) => S.sources[r] ? esc(S.sources[r].name) : p.sources?.[r]?.name ? `${esc(p.sources[r].name)} · reconnect` : "Choose it under Source videos";
-  const who = (r) => ppl[r]?.name ? esc([ppl[r].name, ppl[r].company].filter(Boolean).join(" · ")) : "Add the name under People";
-  box.innerHTML = [
-    item(!!S.sources.host, "Host video", src("host")),
-    item(!!S.sources.guest, "Guest video", src("guest")),
-    item(!!S.sources.hostintro && !!p.host_intro, "Host intro video", S.sources.hostintro ? (p.host_intro ? esc(S.sources.hostintro.name) : "Not in the episode") : "Optional", true),
-    item(!!ppl.host?.name, "Host", who("host")),
-    item(!!ppl.guest?.name, "Guest", who("guest")),
-    item(p.guest_card !== false, "Guest card", p.guest_card !== false ? "On, after the host intro" : "Off", true),
-    item(p.end_card !== false, "Outro", p.end_card !== false ? "On, at the end" : "Off", true),
-    item(!!ppl.host?.name, "Lower thirds", "Automatic: host when the host intro starts, guest at the Cold Open", true),
-  ].join("");
-  const hi = $("#roughHostIntro");
-  if (hi) {
-    const sig = p.host_intro ? "hi" : "";
-    if (hi.dataset.sig !== sig) {
-      hi.innerHTML = p.host_intro ? `<span class="muted" style="font-size:12px">Host intro trim</span>${tcField('data-path="host_intro.start" data-clock="hostintro"', "Start of file")}${tcField('data-path="host_intro.end" data-clock="hostintro"', "End of file")}` : "";
-      hi.dataset.sig = sig;
-    }
+  const st = stepOf(S.project), p = S.project;
+  const msg = $("#setupMsg");
+  if (msg) {
+    const miss = setupMissing();
+    msg.textContent = miss.length ? "Still needed: " + miss.join(", ") + "." : "Ready. The host intro, guest card, outro and lower thirds are added automatically.";
+    const nb = $("[data-act=setupNext]");
+    if (nb) nb.textContent = S.sources.hostintro ? "Next: trim the host intro →" : "Next: edit →";
   }
-  $("#roughSum").textContent = S.tl ? `Rough cut ${fmtTc(S.tl.duration)}` : "";
+  const tb = $("#trimBody");
+  if (tb) {
+    const sig = (S.sources.hostintro ? "v" : "") + (p.host_intro ? "h" : "");
+    if (tb.dataset.sig !== sig) {
+      tb.innerHTML = S.sources.hostintro && p.host_intro ? `
+        <p class="muted" style="font-size:13px;margin:0 0 10px">Play the host intro and set where it should start and end: drag the handles on the bar, or move the playhead and press ⌖.</p>
+        <div class="rough-row"><span class="lvl-l">Start</span>${tcField('data-path="host_intro.start" data-clock="hostintro"', "Start of file")}
+          <span class="lvl-l">End</span>${tcField('data-path="host_intro.end" data-clock="hostintro"', "End of file")}
+          <button class="btn small" data-act="trimReset" title="Use the whole file">Whole file</button></div>
+        <div class="sec-foot" style="margin-top:12px"><button class="btn" data-act="goStep" data-step="setup">← Back</button><span style="flex:1"></span>
+          <button class="btn primary" data-act="goStep" data-step="edit">Confirm →</button></div>`
+        : `<p class="muted" style="font-size:13px;margin:0 0 10px">${S.sources.hostintro ? "The host intro isn't used." : p.sources?.hostintro?.name ? "Reconnect the host intro video in step 1 to trim it." : "There's no host intro video. Add one in step 1, or skip this step."}</p>
+        <div class="sec-foot"><button class="btn" data-act="goStep" data-step="setup">← Back</button><span style="flex:1"></span>
+          ${S.sources.hostintro ? `<button class="btn" data-act="addHostIntro">Use the host intro</button>` : ""}<button class="btn primary" data-act="goStep" data-step="edit">Skip →</button></div>`;
+      tb.dataset.sig = sig;
+    }
+    const hl = $("#hiLen2");
+    if (hl) hl.textContent = S.tl?.hostIntroRange ? `${secToTc(S.tl.hostIntroRange[1] - S.tl.hostIntroRange[0])} long` : "";
+    if (st === "trim" && S.sources.hostintro && S.view !== "hostintro") setView("hostintro");
+  }
   renderColorMatch();
 }
 function renderColorMatch() {
@@ -1044,6 +1062,8 @@ const CATS = {
   moves: { label: "Move", color: "var(--move)" },
 };
 const ARRAY_CATS = ["layouts", "lower_thirds", "titles", "cuts", "moves"];
+// the edit list (step 3) only has these; the host intro is trimmed in step 2, the rest is automatic
+const LIST_CATS = ["intro", "cuts", "titles"];
 const nextSeq = () => Date.now();
 const isSpeedCut = (c) => c && (c.mode === "speed" || Number(c.speed) > 1);
 const cutSpeed = (c) => Math.min(2, Math.max(1, Number(c.speed) || 1));
@@ -1070,28 +1090,26 @@ const del = (cat, id) => cat === "intro" ? `<button class="icon-btn danger" data
   : `<button class="icon-btn danger" data-act="remove" data-list="${cat}" data-id="${id}" title="Delete">✕</button>`;
 const f = (cat, id, field, extra = "") => `data-list="${cat}" data-id="${id}" data-field="${field}" ${extra}`;
 
+/** A bare timecode box for the edit list (no ⌖ / ↗ buttons). */
+const tcBare = (attrs) => `<span class="tcf"><input class="tc" ${attrs} data-tc="1" placeholder="00:00:00:00"></span>`;
 function rowHtml(r) {
   const { cat, id, it } = r;
   let body = "";
-  if (cat === "intro") body = `${tcField('data-path="intro.start"')}${tcField('data-path="intro.end"')}
-      <select data-path="intro.camera" style="width:auto"><option value="guest">Guest camera</option><option value="host">Host camera</option></select>`;
+  if (cat === "intro") body = `${tcBare('data-path="intro.start"')}${tcBare('data-path="intro.end"')}`;
   else if (cat === "hostintro") body = `${tcField('data-path="host_intro.start" data-clock="hostintro"', "Start of file")}${tcField('data-path="host_intro.end" data-clock="hostintro"', "End of file")}`;
   else if (cat === "layouts") body = `${tcField(f(cat, id, "at"))}
       <select ${f(cat, id, "layout")} style="width:auto"><option value="split">Split (host + guest)</option><option value="host">Host only</option><option value="guest">Guest only</option></select>`;
   else if (cat === "lower_thirds") body = `${tcField(f(cat, id, "at", 'data-clock="edited"'))}
       <select ${f(cat, id, "person")} style="width:auto"><option value="host">Host</option><option value="guest">Guest</option><option value="custom">Custom</option></select>
       <span class="muted" style="font-size:11px">Final Preview</span>`;
-  else if (cat === "titles") body = `${tcField(f(cat, id, "at"))}<input class="grow" placeholder="Title text (/ for a new line)" ${f(cat, id, "text")}>
-      <button class="icon-btn" data-act="previewTitle" data-id="${id}" title="Preview title">▶</button>`;
-  else if (cat === "cuts") body = `${tcField(f(cat, id, "start"))}${tcField(f(cat, id, "end"))}`;
+  else if (cat === "titles") body = `${tcBare(f(cat, id, "at"))}<input class="grow" placeholder="Title text (/ for a new line)" ${f(cat, id, "text")}>`;
+  else if (cat === "cuts") body = `${tcBare(f(cat, id, "start"))}${tcBare(f(cat, id, "end"))}`;
   else if (cat === "moves") body = `${tcField(f(cat, id, "start"))}${tcField(f(cat, id, "end"))}
       <span class="muted" style="font-size:11px">insert before</span>${tcField(f(cat, id, "to"), "End")}`;
-  const extra = cat === "cuts" && it.note ? `<div class="er-note" title="From review comment">📝 ${esc(it.note)}</div>`
-    : cat === "titles" ? `<div class="er-warn" data-warn="${id}" hidden></div>`
-    : cat === "lower_thirds" && it.person === "custom" ? `<div class="row er-sub"><input placeholder="Name" ${f(cat, id, "name")}>
+  const extra = cat === "lower_thirds" && it.person === "custom" ? `<div class="row er-sub"><input placeholder="Name" ${f(cat, id, "name")}>
       <textarea class="grow-lines" rows="1" placeholder="Job title (Enter for a 2nd line)" ${f(cat, id, "title")}></textarea><input placeholder="Company" ${f(cat, id, "company")}></div>` : "";
   return `<div class="item er" data-id="${id}" data-cat="${cat}" style="--c:${CATS[cat].color}">
-    <div class="row er-main">${chip(cat)}<div class="row grow er-fields">${body}</div>${del(cat, id)}</div>${extra}</div>`;
+    <div class="row er-main">${LIST_CATS.includes(cat) ? "" : chip(cat)}<div class="row grow er-fields">${body}</div>${del(cat, id)}</div>${extra}</div>`;
 }
 
 // ---------------------------------------------------------------- review comments → cuts
@@ -1280,7 +1298,7 @@ function titleWarn(id, text) {
 function renderEditList(full) {
   const box = $("#editList");
   if (!box) return;
-  const rows = editRows();
+  const rows = editRows().filter((r) => LIST_CATS.includes(r.cat));
   const sig = rows.map((r) => r.id + (r.cat === "lower_thirds" ? ":" + r.it.person : "") + (r.cat === "cuts" ? ":" + (isSpeedCut(r.it) ? "s" : "r") + (r.it.note ? "n" : "") : "")).join(",");
   const typing = box.contains(document.activeElement) && document.activeElement.matches("input, select, textarea");
   if (box.dataset.sig !== sig && (full || !typing)) {
@@ -1311,7 +1329,7 @@ function renderEditList(full) {
   rows.forEach((r) => { counts[r.cat] = (counts[r.cat] || 0) + 1; });
   const fsel = S.listFilter || "all";
   $("#catFilter").innerHTML = `<button class="cf ${fsel === "all" ? "on" : ""}" data-filter="all">All <b>${rows.length}</b></button>` +
-    Object.keys(CATS).map((c) => `<button class="cf ${fsel === c ? "on" : ""}" data-filter="${c}" style="--c:${CATS[c].color}"><i></i>${CATS[c].label} <b>${counts[c] || 0}</b></button>`).join("");
+    LIST_CATS.map((c) => `<button class="cf ${fsel === c ? "on" : ""}" data-filter="${c}" style="--c:${CATS[c].color}"><i></i>${CATS[c].label} <b>${counts[c] || 0}</b></button>`).join("");
   $$(".er", box).forEach((el) => el.classList.toggle("hidden", fsel !== "all" && el.dataset.cat !== fsel));
   $("#addIntroBtn").disabled = !!S.project.intro;
   $("#addHostIntroBtn").disabled = !!S.project.host_intro;
@@ -1344,7 +1362,7 @@ function renderSources() {
         <div class="muted" style="font-size:12px">${secToTc(src.duration)} · ${v.width}×${v.height} · ${v.fps.toFixed(2)}fps · ${fmtSize(src.file.size)}${src.audio ? "" : " · no audio"}</div>
         <div class="face-row" id="face_${role}"></div>
         ${role === "hostintro" && !S.project.host_intro ? `<div class="hi-off">Not used in the episode yet. <button class="btn small primary" data-act="addHostIntro">Use as host intro</button></div>` : ""}
-        <div class="lvl"><span class="lvl-l">Mic level</span>
+        <div class="lvl mic-row"><span class="lvl-l">Mic level</span>
           <input type="range" min="-20" max="20" step="0.5" value="${Number(saved?.volume_db ?? 0)}" data-path="sources.${role}.volume_db" data-num="1" data-lvl="lvl_${role}">
           <span class="stat" id="lvl_${role}">${fmtDb(saved?.volume_db ?? 0)}</span>
           <button class="icon-btn" data-act="resetLvl" data-role="${role}" title="Back to 0 dB">↺</button></div>
@@ -1424,6 +1442,7 @@ function masterTime() {
 
 function seekMaster(t) {
   if (t === null || isNaN(t)) return;
+  if (S.view === "program" && S.tl && !notEdit()) { pgPause(); pgSeek(S.tl.toOut(t)); return; }   // recording time -> Final Preview
   if (S.view === "program") setView("preview");
   const v = vid();
   if (!v) return;
@@ -1460,6 +1479,7 @@ function setView(view) {
   if (view !== "program") vid().pause();
   S.view = view;
   S.preview = view === "preview" || view === "program";
+  if (!S.preview) $("#pbadge").textContent = { host: "Host video", guest: "Guest video", hostintro: "Host intro video" }[view] || "";
   $$("#viewToggle button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
   loadVideo();
   if (view === "program") pgSeek(PG.t);
@@ -1482,7 +1502,10 @@ function loadVideo() {
   $("#vidMsg").textContent = S.urls[role] ? "" : `Choose the ${ROLE_LABEL[role].toLowerCase()}`;
   if (S.urls[role] && v.dataset.src !== S.urls[role]) {
     setSrc(v, S.urls[role]);
-    v.onloadedmetadata = () => { if (keep !== null) seekMaster(keep); renderTimeline(); };
+    // restore the position without changing the view (seekMaster would leave the Final view)
+    const sameRole = v.dataset.role === role;
+    v.dataset.role = role;
+    v.onloadedmetadata = () => { if (keep !== null && sameRole) v.currentTime = Math.max(0, keep + (role === "guest" ? off() : 0)); renderTimeline(); };
   }
   setSrc(gvid(), S.urls.guest);
   gvid().muted = S.view !== "preview";
@@ -1852,6 +1875,12 @@ function updateTc() {
     pend.style.left = (Math.max(0, a / dur) * 100) + "%";
     pend.style.width = (Math.max(0, (b - a) / dur) * 100) + "%";
   }
+  const pp = $("#pgBar .pend");
+  if (pp && S.tl && S.cutStart !== null && S.cutStart !== undefined) {
+    const D = S.tl.duration, x = S.tl.toOut(S.cutStart), y = prog ? PG.t : editedNow();
+    pp.style.left = (Math.min(x, y) / D) * 100 + "%";
+    pp.style.width = Math.max(0.2, (Math.abs(y - x) / D) * 100) + "%";
+  }
 }
 
 function tick() {
@@ -2028,7 +2057,7 @@ function rawBarPointer(e) {
   const at = (ev) => { const r = bar.getBoundingClientRect(); return snapF(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * dur); };
   if (e.target.closest(".sel") && S.sel && !e.shiftKey) { startMoveDrag(e, S.sel.a, S.sel.b); return true; }
   if (!e.shiftKey) return false;
-  if (isRough()) { toast("Moving footage is in step 2 · Final Edit"); return true; }
+  if (notEdit()) return true;
   // Shift+drag: select a part
   e.preventDefault();
   try { bar.setPointerCapture(e.pointerId); } catch {}
@@ -2057,7 +2086,7 @@ function rawBarPointer(e) {
 }
 
 function finalBarPointer(e) {
-  if ((e.shiftKey || e.altKey) && isRough()) { toast("Speed-ups and moves are in step 2 · Final Edit"); return true; }
+  if (e.shiftKey || e.altKey) return true;           // speed-ups and moves are no longer part of the edit
   if (e.shiftKey && S.tl) return selectSpeedRange(e);
   if (!e.altKey || !S.tl) return false;
   const bar = $("#pgBar"), r = bar.getBoundingClientRect();
@@ -2299,18 +2328,27 @@ function renderProgramBar() {
   if (!tl) { bar.innerHTML = ""; $("#pgScale").innerHTML = ""; return; }
   const D = tl.duration;
   const pct = (t) => (t / D) * 100;
-  const color = (it) => it.kind === "bumper" ? "#1E0A4E" : it.kind === "title" ? "var(--title)" : it.kind === "outro" ? "#8C8FA3"
-    : it.part === "intro" ? "var(--purple-2)" : it.part === "hostintro" ? "#5E8FD0" : LAYOUT_COLOR[it.layout === "split" ? "split" : camRole(it)];
-  const label = (it) => it.kind === "bumper" ? "Intro" : it.kind === "title" ? it.text : it.kind === "outro" ? "Outro" : it.part === "intro" ? "Cold Open" : it.part === "hostintro" ? "Host intro" : "";
-  let html = tl.items.map((it) => `<div class="blk" style="left:${pct(it.outStart)}%;width:${pct(it.duration)}%;background:${color(it)}" title="${esc(label(it) || (it.layout === "split" ? "Split" : camRole(it) + " solo"))} · ${fmtTc(it.outStart)}">${it.duration / D > 0.06 ? `<span>${esc(label(it))}</span>` : ""}</div>`).join("");
-  for (const it of tl.items) if (it.speed > 1) html += `<div class="spd-b" style="left:${pct(it.outStart)}%;width:${pct(it.duration)}%">${fmtX(it.speed)}</div>`;
-  for (const it of tl.items) if (it.moveId) html += `<div class="mv-b" style="left:${pct(it.outStart)}%;width:${pct(it.duration)}%" title="Moved part"></div>`;
-  for (const ov of tl.overlays) {
-    if (ov.kind === "guestcard") html += `<div class="gc" style="left:${pct(ov.outStart)}%;width:${pct(ov.cardEnd - ov.outStart)}%" title="Guest card"></div>`;
-    if (ov.kind === "l3") html += `<div class="m l3" style="left:${pct(ov.outStart)}%" title="Lower third · ${esc(ov.person.name)}"></div>`;
+  // only what step 3 edits is marked: Cold Open, title slides and removes; everything else is plain footage
+  const color = (it) => it.kind === "title" ? "var(--title)" : it.part === "intro" ? "var(--purple-2)" : "var(--pg-plain, #B8BCD3)";
+  const label = (it) => it.kind === "title" ? it.text : it.part === "intro" ? "Cold Open" : "";
+  let html = tl.items.map((it) => `<div class="blk" style="left:${pct(it.outStart)}%;width:${pct(it.duration)}%;background:${color(it)}" title="${esc(label(it) || "")}${label(it) ? " · " : ""}${fmtTc(it.outStart)}">${it.duration / D > 0.06 ? `<span>${esc(label(it))}</span>` : ""}</div>`).join("");
+  // removes: a red line where each removed part used to be
+  const seen = new Set();
+  for (const c of S.project.cuts || []) {
+    if (isSpeedCut(c)) continue;
+    const a = tcToSec(c.start);
+    if (!Number.isFinite(a)) continue;
+    const x = tl.toOut(a);
+    const k = Math.round(x * FPS);
+    if (seen.has(k) || x <= 0 || x >= D) continue;
+    seen.add(k);
+    html += `<div class="cutpt" style="left:${pct(x)}%" title="Remove ${esc(c.start)} → ${esc(c.end)}"></div>`;
   }
-  // cut points: where two main shots meet
-  tl.items.forEach((it, i) => { const nx = tl.items[i + 1]; if (it.part === "main" && nx?.part === "main" && Math.abs(it.srcStart + it.srcDur - nx.srcStart) > 0.01) html += `<div class="cutpt" style="left:${pct(it.outEnd)}%" title="Edit point"></div>`; });
+  if (S.cutStart !== null && S.cutStart !== undefined) {
+    const a = tl.toOut(S.cutStart), b = S.view === "program" ? PG.t : editedNow();
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    html += `<div class="pend" style="left:${pct(lo)}%;width:${Math.max(0.2, pct(hi) - pct(lo))}%" title="Remove (press C at the end)"></div>`;
+  }
   bar.innerHTML = html + `<div class="ph"></div>`;
   const nP = 6 * S.zoom;
   $("#pgScale").innerHTML = Array.from({ length: nP + 1 }, (_, i) => `<span>${fmtTc((D * i) / nP).slice(0, 8)}</span>`).join("");
@@ -2464,6 +2502,8 @@ function wireEpisode() {
     else if (act === "frame") stepFrames(Number(b.dataset.d));
     else if (act === "step") stepFrames(Number(b.dataset.d) * FPS);
     else if (act === "goStep") setStep(b.dataset.step);
+    else if (act === "setupNext") setupNext();
+    else if (act === "trimReset") mutate((p) => { if (p.host_intro) { delete p.host_intro.start; delete p.host_intro.end; } });
     else if (act === "matchColor") runColorMatch();
     else if (act === "markIn") { S.markIn = masterTime(); renderMarks(); }
     else if (act === "markOut") { S.markOut = masterTime(); renderMarks(); }
@@ -2609,7 +2649,7 @@ async function startRender(draft) {
   if (!window.VideoEncoder) return toast("This browser can't render video. Please use Chrome or Edge.", true);
   const waiting = SRC_ROLES.filter((r) => S.sources[r] && S.faces[r]?.status === "running");
   if (waiting.length) return toast("Wait for face analysis to finish before rendering", true);
-  const name = `${S.project.name || "episode"}${isRough() ? "_rough" : ""}${draft ? "_draft" : ""}.mp4`.replace(/[\\/:*?"<>|]/g, "_");
+  const name = `${S.project.name || "episode"}${draft ? "_draft" : ""}.mp4`.replace(/[\\/:*?"<>|]/g, "_");
   let writable = null;
   if (window.showSaveFilePicker) {
     try {
@@ -2671,7 +2711,7 @@ document.addEventListener("keydown", (e) => {
   else if (code === "KeyI" || /^[iIㅑ]$/.test(e.key)) { S.markIn = masterTime(); renderMarks(); }
   else if (code === "KeyO" || /^[oOㅐ]$/.test(e.key)) { S.markOut = masterTime(); renderMarks(); }
   else if (code === "KeyL" || /^[lLㅣ]$/.test(e.key)) toast("Lower thirds are added automatically (host at the host intro, guest at the Cold Open)");
-  else if (isRough() && /^Key[CT]$/.test(code)) toast("Cuts and titles are in step 2 · Final Edit");
+  else if (notEdit() && /^Key[CT]$/.test(code)) toast("Cuts and titles are added in step 3 · Edit & render");
   else if (code === "KeyC" || /^[cCㅊ]$/.test(e.key)) cutKey();
   else if (code === "KeyT" || /^[tTㅅ]$/.test(e.key)) addTitle();
 });

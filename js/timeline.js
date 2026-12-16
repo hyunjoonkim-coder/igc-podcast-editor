@@ -199,7 +199,7 @@ export function buildTimeline(project, env) {
     const a = T(intro.start), b = T(intro.end);
     if (a === null || b === null) throw new Error("The intro needs a start and an end");
     if (b <= a) throw new Error("The intro ends before it starts");
-    const camera = intro.camera === "host" || !hasGuest ? "host" : "guest";
+    const camera = hasGuest ? "guest" : "host";            // the Cold Open is always on the guest camera
     const start = cursor;
     for (const [s, e] of subtract([a, Math.min(b, srcEnd)], cuts, fps)) {
       push({ kind: "footage", part: "intro", srcStart: s, duration: Math.round((e - s) * fps) / fps, layout: "solo", camera });
