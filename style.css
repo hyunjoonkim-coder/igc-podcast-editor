@@ -479,3 +479,5 @@ textarea.grow-lines { resize: none; line-height: 1.35; display: block; }
 #epWrap[data-step="edit"] .upload { padding-bottom: 6px; }
 /* step 1: no curves, replace, export or level reset on loaded videos (drop a file on the box to swap it) */
 #epWrap[data-step="setup"] .src-x { display: none !important; }
+#epWrap[data-step="trim"] #tlScale { display: none !important; }
+#epWrap[data-step="trim"] .trim-h span { display: none; }

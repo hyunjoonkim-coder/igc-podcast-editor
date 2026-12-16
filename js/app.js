@@ -805,12 +805,13 @@ function buildEpisode() {
           <div class="trim-only"><div class="bar-label"><span id="srcBarLabel">Host intro video</span></div>
           <div class="tl-scroll" id="tlScroll"><div class="tl-inner"><div class="tl-bar" id="tlBar"></div><div class="tl-scale" id="tlScale"></div></div></div></div>
           <div class="legend edit-only">
-            <span><i style="background:var(--purple-2)"></i>Cold Open</span><span><i style="background:var(--cut)"></i>Remove</span><span><i style="background:var(--title)"></i>Title</span>
+            <span><i style="background:var(--cut)"></i>Remove</span><span><i style="background:var(--title)"></i>Title</span>
+            <span class="muted">The host intro, guest card, Cold Open, lower thirds and outro are added in the render.</span>
           </div>
           <div class="keys edit-only"><kbd>C</kbd> start a remove, <kbd>C</kbd> again to end it · <kbd>T</kbd> title here <span id="zoomLbl" class="muted"></span></div>
         </div>
       </div>
-      <div class="card trim-only" id="trimCard"><div class="card-h"><span>Host intro trim</span><small id="hiLen2"></small></div>
+      <div class="card trim-only" id="trimCard"><div class="card-h"><span>Host intro trim</span><small id="hiLen2" style="display:none"></small></div>
         <div class="card-b" id="trimBody"></div></div>
       <div class="card edit-only"><div class="card-h"><span>Edit list</span><small id="planSum" style="display:none"></small></div>
         <div class="card-b">
@@ -886,7 +887,15 @@ function stepOf(p) {
   return p && (p.intro || p.sources?.host?.name || FINAL_KEYS.some((k) => (p[k] || []).length)) ? "edit" : "setup";
 }
 const notEdit = () => stepOf(S.project) !== "edit";
-const stepProject = (p = S.project) => p;
+/**
+ * What the step-3 Final Preview plays: just the conversation with its cuts and title slides. The host intro,
+ * guest card, outro, Cold Open and lower thirds are left out here so the edit stays in focus; renders use the
+ * whole project.
+ */
+function stepProject(p = S.project) {
+  if (stepOf(p) !== "edit") return p;
+  return { ...p, intro: null, host_intro: null, guest_card: false, end_card: false, preview_only: true };
+}
 function viewForStep(st) {
   if (st === "trim") return S.sources.hostintro ? "hostintro" : null;
   if (st === "edit") return "program";
@@ -947,13 +956,9 @@ function renderRough() {
     const sig = (S.sources.hostintro ? "v" : "") + (p.host_intro ? "h" : "");
     if (tb.dataset.sig !== sig) {
       tb.innerHTML = S.sources.hostintro && p.host_intro ? `
-        <p class="muted" style="font-size:13px;margin:0 0 10px">Play the host intro and set where it should start and end: drag the handles on the bar, or move the playhead and press ⌖.</p>
-        <div class="rough-row"><span class="lvl-l">Start</span>${tcField('data-path="host_intro.start" data-clock="hostintro"', "Start of file")}
-          <span class="lvl-l">End</span>${tcField('data-path="host_intro.end" data-clock="hostintro"', "End of file")}
-          <button class="btn small" data-act="trimReset" title="Use the whole file">Whole file</button></div>
-        <div class="sec-foot" style="margin-top:12px"><button class="btn" data-act="goStep" data-step="setup">← Back</button><span style="flex:1"></span>
-          <button class="btn primary" data-act="goStep" data-step="edit">Confirm →</button></div>`
-        : `<p class="muted" style="font-size:13px;margin:0 0 10px">${S.sources.hostintro ? "The host intro isn't used." : p.sources?.hostintro?.name ? "Reconnect the host intro video in step 1 to trim it." : "There's no host intro video. Add one in step 1, or skip this step."}</p>
+        <div class="rough-row">${tcBare('data-path="host_intro.start" data-clock="hostintro"')}${tcBare('data-path="host_intro.end" data-clock="hostintro"')}
+          <span style="flex:1"></span><button class="btn primary" data-act="goStep" data-step="edit">Confirm →</button></div>`
+         : `<p class="muted" style="font-size:13px;margin:0 0 10px">${S.sources.hostintro ? "The host intro isn't used." : p.sources?.hostintro?.name ? "Reconnect the host intro video in step 1 to trim it." : "There's no host intro video. Add one in step 1, or skip this step."}</p>
         <div class="sec-foot"><button class="btn" data-act="goStep" data-step="setup">← Back</button><span style="flex:1"></span>
           ${S.sources.hostintro ? `<button class="btn" data-act="addHostIntro">Use the host intro</button>` : ""}<button class="btn primary" data-act="goStep" data-step="edit">Skip →</button></div>`;
       tb.dataset.sig = sig;
@@ -2668,7 +2673,7 @@ async function startRender(draft) {
   try { wake = await navigator.wakeLock?.request("screen"); } catch (e) { /* optional */ }
   try {
     const res = await renderEpisode({
-      project: stepProject(), sources: S.sources, assets: S.brand.assets,
+      project: S.project, sources: S.sources, assets: S.brand.assets,
       paths: { host: pathFor("host"), guest: pathFor("guest"), hostintro: pathFor("hostintro") },
       brand: { logo: S.brand.logo, quote: S.brand.quote, fonts: S.brand.fonts }, draft, writable, signal: abort.signal,
       onProgress: (p) => { Object.assign(S.render, p); renderRenderBox(); },

@@ -327,7 +327,7 @@ export function buildTimeline(project, env) {
   if (guestCardOn) overlays.push({ kind: "guestcard", outStart: gcStart, outEnd: gcEnd + STYLE.slideIn, cardEnd: gcEnd, person: person("guest") });
   // Lower thirds are automatic: the guest's at the start of the Cold Open, the host's when the
   // host appears after the guest card (host intro, or the main episode when there is none).
-  const autoL3 = true;
+  const autoL3 = !project.preview_only;              // the step-3 preview leaves them out
   if (autoL3 && introOut) {
     const p = person("guest");
     if (p.name) overlays.push({ kind: "l3", outStart: introOut.start, outEnd: introOut.start + l3Duration(p), person: p, role: "guest", part: "intro" });
