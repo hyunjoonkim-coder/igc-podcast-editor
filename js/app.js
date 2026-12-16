@@ -764,8 +764,8 @@ function buildEpisode() {
   ${!window.VideoEncoder ? `<div class="notice err">This browser doesn't support video rendering (WebCodecs). Please open this page in the latest Chrome or Edge.</div>` : ""}
   <div id="epWrap" data-step="${stepOf(S.project)}">
   <div class="step-bar" id="stepBar">
-    <button data-act="goStep" data-step="rough"><b>1</b><span>Rough Edit</span><small>Videos, people, host intro, guest card, outro, colour</small></button>
-    <button data-act="goStep" data-step="final"><b>2</b><span>Final Edit</span><small>Removes, speed, lower thirds, titles, layouts, review notes</small></button>
+    <button data-act="goStep" data-step="rough"><b>1</b><span>Rough Edit</span><small>Videos, guest name, host intro trim, guest card, outro, colour</small></button>
+    <button data-act="goStep" data-step="final"><b>2</b><span>Final Edit</span><small>Cuts, Cold Open, title slides</small></button>
   </div>
   <div class="ep">
     <div class="ep-left">
@@ -834,9 +834,7 @@ function buildEpisode() {
           </div>
           <div class="sec-foot" style="margin-top:10px">
             <button class="btn small" data-act="addCut">+ Remove</button>
-            <button class="btn small" data-act="addL3">+ Lower third</button>
             <button class="btn small" data-act="addTitle">+ Title</button>
-            <button class="btn small" data-act="addLayout">+ Layout</button>
             <button class="btn small" data-act="addIntro" id="addIntroBtn">+ Cold Open</button>
             <button class="btn small" data-act="addHostIntro" id="addHostIntroBtn">+ Host intro</button>
             <span style="flex:1"></span>
@@ -899,7 +897,7 @@ const isRough = () => stepOf(S.project) === "rough";
 /** The project as the current step shows it: the rough cut leaves out everything from step 2. */
 function stepProject(p = S.project) {
   if (stepOf(p) !== "rough") return p;
-  return { ...p, intro: null, cuts: [], moves: [], speeds: [], lower_thirds: [], titles: [], layouts: [], auto_l3: false };
+  return { ...p, intro: null, cuts: [], moves: [], speeds: [], lower_thirds: [], titles: [], layouts: [] };
 }
 function setStep(step) {
   if (!S.project || stepOf(S.project) === step) return;
@@ -934,6 +932,7 @@ function renderRough() {
     item(!!ppl.guest?.name, "Guest", who("guest")),
     item(p.guest_card !== false, "Guest card", p.guest_card !== false ? "On, after the host intro" : "Off", true),
     item(p.end_card !== false, "Outro", p.end_card !== false ? "On, at the end" : "Off", true),
+    item(!!ppl.host?.name, "Lower thirds", "Automatic: host when the host intro starts, guest at the Cold Open", true),
   ].join("");
   const hi = $("#roughHostIntro");
   if (hi) {
@@ -1285,7 +1284,7 @@ function renderEditList(full) {
   const sig = rows.map((r) => r.id + (r.cat === "lower_thirds" ? ":" + r.it.person : "") + (r.cat === "cuts" ? ":" + (isSpeedCut(r.it) ? "s" : "r") + (r.it.note ? "n" : "") : "")).join(",");
   const typing = box.contains(document.activeElement) && document.activeElement.matches("input, select, textarea");
   if (box.dataset.sig !== sig && (full || !typing)) {
-    box.innerHTML = rows.length ? rows.map(rowHtml).join("") : `<div class="empty">Nothing yet. Use the buttons below or the keyboard (C, L, T).</div>`;
+    box.innerHTML = rows.length ? rows.map(rowHtml).join("") : `<div class="empty">Nothing yet. Use the buttons below or the keyboard (C to cut, T for a title).</div>`;
     box.dataset.sig = sig;
   }
   for (const el of $$("[data-field]", box)) {
@@ -2671,10 +2670,10 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Escape" && S.cutStart !== null) { S.cutStart = null; renderMarks(); }
   else if (code === "KeyI" || /^[iIㅑ]$/.test(e.key)) { S.markIn = masterTime(); renderMarks(); }
   else if (code === "KeyO" || /^[oOㅐ]$/.test(e.key)) { S.markOut = masterTime(); renderMarks(); }
-  else if (isRough() && /^Key[CTL]$/.test(code)) toast("Removes, titles and lower thirds are in step 2 · Final Edit");
+  else if (code === "KeyL" || /^[lLㅣ]$/.test(e.key)) toast("Lower thirds are added automatically (host at the host intro, guest at the Cold Open)");
+  else if (isRough() && /^Key[CT]$/.test(code)) toast("Cuts and titles are in step 2 · Final Edit");
   else if (code === "KeyC" || /^[cCㅊ]$/.test(e.key)) cutKey();
   else if (code === "KeyT" || /^[tTㅅ]$/.test(e.key)) addTitle();
-  else if (code === "KeyL" || /^[lLㅣ]$/.test(e.key)) addL3();
 });
 
 // ---------------------------------------------------------------- boot
