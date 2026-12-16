@@ -112,7 +112,7 @@ function blankProject(name) {
     },
     sources: { host: null, guest: null },
     intro: null, in: "00:00:00:00", cuts: [], moves: [], lower_thirds: [], titles: [],
-    layouts: [], end_card: true, out: null, guest_card: true, auto_l3: false, music_db: -20,
+    layouts: [], end_card: true, out: null, guest_card: true, auto_l3: false, music_db: -20, step: "setup",
   };
 }
 
@@ -520,6 +520,7 @@ async function openEpisode(id) {
   }
   if (!p) { $("#main").innerHTML = `<div class="home"><h1>Episode not found</h1><p class="muted">${teamUser() ? "" : "If it was shared with the team, sign in to open it."}</p></div>`; return; }
   for (const u of Object.values(S.urls)) URL.revokeObjectURL(u);
+  if (!STEPS.includes(p.step)) p.step = stepOf(p);       // fixed from now on: only Next / the step buttons move it
   Object.assign(S, { project: p, sources: {}, urls: {}, faces: {}, history: [], future: [], markIn: null, markOut: null, role: "host", tl: null });
   buildEpisode();
   refresh(true);
@@ -974,7 +975,7 @@ function renderColorMatch() {
   else state = `<span class="muted" style="font-size:12px">${ready ? "Make the guest camera look like the host's" : "Needs the host and guest videos"}</span>`;
   el.innerHTML = `<div class="row" style="gap:8px;align-items:center"><b style="font-size:13px">Guest colour</b>${state}<span style="flex:1"></span>
     <button class="btn small" data-act="matchColor" ${!ready || cm?.running ? "disabled" : ""}>${done ? "Match again" : "Match to host"}</button>
-    <button class="btn small" data-act="grade" data-role="guest" ${S.sources.guest ? "" : "disabled"}>Curves</button></div>`;
+    </div>`;
 }
 /** Colour-correct the guest camera to look like the host's; the result becomes the guest curves. */
 async function runColorMatch(auto = false) {
@@ -1365,8 +1366,8 @@ function renderSources() {
         <div class="lvl mic-row"><span class="lvl-l">Mic level</span>
           <input type="range" min="-20" max="20" step="0.5" value="${Number(saved?.volume_db ?? 0)}" data-path="sources.${role}.volume_db" data-num="1" data-lvl="lvl_${role}">
           <span class="stat" id="lvl_${role}">${fmtDb(saved?.volume_db ?? 0)}</span>
-          <button class="icon-btn" data-act="resetLvl" data-role="${role}" title="Back to 0 dB">↺</button></div>
-        <div class="lvl"><span class="lvl-l">Color</span>
+          <button class="icon-btn src-x" data-act="resetLvl" data-role="${role}" title="Back to 0 dB">↺</button></div>
+        <div class="lvl src-x"><span class="lvl-l">Color</span>
           <button class="btn small" data-act="grade" data-role="${gradeKey(role)}" title="RGB curves for the ${gradeKey(role)} camera">${role === "hostintro" ? "Host curves" : "Curves"}</button>
           <span class="stat" style="width:auto">${isIdentity(S.project.grade?.[gradeKey(role)]) ? "" : "On"}</span></div>`;
     } else if (f.status === "reconnect") {
@@ -1376,7 +1377,7 @@ function renderSources() {
     else body = `<div class="muted" style="font-size:12px">${saved?.name ? `Previous file: ${esc(saved.name)} · choose it again` : "Drop a file here or choose one"}</div>
         ${f.status === "error" ? `<div style="font-size:12px;color:var(--cut)">${esc(f.error)}</div>` : ""}`;
     box.innerHTML = `<div class="u-top"><b style="font-size:13px">${label}</b></div>${body}
-      <div class="row" style="gap:6px"><button class="btn small" data-act="pick" data-role="${role}">${src ? "Replace" : "Choose file"}</button>
+      <div class="row ${src ? "src-x" : ""}" style="gap:6px"><button class="btn small" data-act="pick" data-role="${role}">${src ? "Replace" : "Choose file"}</button>
         ${src ? `<button class="btn small" data-act="exportFramed" data-role="${role}" ${S.exporting ? "disabled" : ""} title="Export this video on its own, face-framed (1920×1080)">Export framed</button>` : ""}
         <span class="stat" id="exp_${role}">${S.exporting?.role === role ? S.exporting.label : ""}</span></div>`;
     renderFaceRow(role);
