@@ -6,6 +6,7 @@ import { Compositor } from "./compositor.js";
 import { CHANNELS, curvePoints, curveFn, isIdentity, gradeKey } from "./grade.js";
 import { matchGrade } from "./colormatch.js";
 import { findHostIntro } from "./autotrim.js";
+import { SOCIAL, socialSegments, socialCrop, socialDuration, renderSocial } from "./social.js";
 import { renderEpisode, timelineFor, musicAt, renderFramedSource } from "./render.js";
 import { parseComments, classify, planCuts } from "./review.js";
 import { initTeam, teamEnabled, teamConfig, teamUser, teamOffline, signInPassword, signInGoogle, signOut, listTeamBrand, downloadTeamFile, uploadTeamFile, removeTeamFile,
@@ -338,9 +339,12 @@ const BRAND = {
   font_title: ["Title font", "Titles and the default wordmark (.otf / .ttf / .woff2)", ".otf,.ttf,.woff,.woff2"],
   font_bold: ["Bold font", "Bold text (.otf / .ttf / .woff2)", ".otf,.ttf,.woff,.woff2"],
   font_regular: ["Regular font", "Used for the outro text (and everything else when no Inter Elise font is set)", ".otf,.ttf,.woff,.woff2"],
+  social_music: ["Social post music", "Plays under the whole social post (9:16 and 4:5), outro included.", "audio/*,.wav,.mp3,.m4a,.aac"],
+  social_outro_916: ["Social outro 9:16", "Plays when a 9:16 social post ends (1080×1920).", "video/mp4,video/quicktime,image/*"],
+  social_outro_45: ["Social outro 4:5", "Plays when a 4:5 social post ends (1080×1350).", "video/mp4,video/quicktime,image/*"],
   font_l3: ["Lower-third font", "Lower thirds, guest card, titles and split-screen labels, e.g. InterElise_Regular.ttf (.otf / .ttf / .woff2)", ".otf,.ttf,.woff,.woff2"],
 };
-const ASSET_KEY = { bumper: "bumper", outro: "outro", title_background: "titleBg" };
+const ASSET_KEY = { bumper: "bumper", outro: "outro", title_background: "titleBg", social_outro_916: "socialOutro916", social_outro_45: "socialOutro45" };
 
 /** Team brand files (signed in): {slot: {name, blob, path}}, downloaded only when they changed. */
 async function teamBrandFiles() {
@@ -397,9 +401,9 @@ async function loadBrand() {
         logo = await createImageBitmap(blob);
       } else if (key === "quote") {
         quote = await createImageBitmap(blob);
-      } else if (key === "music") {
+      } else if (key === "music" || key === "social_music") {
         const buffer = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await blob.arrayBuffer());
-        assets.music = { buffer, duration: buffer.duration, url: URL.createObjectURL(blob) };
+        assets[key === "music" ? "music" : "socialMusic"] = { buffer, duration: buffer.duration, url: URL.createObjectURL(blob) };
       } else if (isImg) {
         const bm = await createImageBitmap(blob);
         assets[ASSET_KEY[key]] = { kind: "image", bitmap: bm, w: bm.width, h: bm.height, duration: key === "bumper" ? STYLE.bumperFallback : STYLE.outroFallback, url: URL.createObjectURL(blob) };
@@ -770,6 +774,7 @@ function buildEpisode() {
     <button data-act="goStep" data-step="setup"><b>1</b><span>Videos &amp; names</span><small>Host, guest and host intro videos · names for the lower thirds</small></button>
     <button data-act="goStep" data-step="trim"><b>2</b><span>Host intro trim</span><small>Where the host intro starts and ends</small></button>
     <button data-act="goStep" data-step="edit"><b>3</b><span>Edit &amp; render</span><small>Cold Open, cuts and title slides, then render</small></button>
+    <button data-act="goStep" data-step="social"><b>4</b><span>Social posts</span><small>A clip as 9:16 and 4:5 posts</small></button>
   </div>
   <div class="ep">
     <div class="ep-left">
@@ -802,7 +807,7 @@ function buildEpisode() {
           </div>
         </div>
         <div class="tl">
-          <div class="edit-only"><div class="bar-label">Final Preview</div>
+          <div class="final-only"><div class="bar-label">Final Preview</div>
           <div class="tl-scroll" id="pgScroll"><div class="tl-inner"><div class="pg-bar" id="pgBar"></div><div class="tl-scale" id="pgScale"></div></div></div></div>
           <div class="trim-only"><div class="bar-label"><span id="srcBarLabel">Host intro video</span></div>
           <div class="tl-scroll" id="tlScroll"><div class="tl-inner"><div class="tl-bar" id="tlBar"></div><div class="tl-scale" id="tlScale"></div></div></div></div>
@@ -834,7 +839,10 @@ function buildEpisode() {
             <button class="btn" data-act="render" data-draft="1">Draft render (low quality)</button>
             <button class="btn primary" data-act="render">Final render</button>
           </div></div>
-        <div class="card-b" id="renderBox"></div></div>
+        <div class="card-b" id="renderBox"></div>
+        <div class="sec-foot" style="margin-top:10px"><span style="flex:1"></span><button class="btn" data-act="goStep" data-step="social">Next: social posts →</button></div></div>
+      <div class="card social-only"><div class="card-h"><span>Social post</span><small id="socLen"></small></div>
+        <div class="card-b" id="socialBody"></div></div>
     </div>
 
     <div class="ep-right" id="editor">
@@ -881,7 +889,7 @@ function setPath(o, path, v) {
 // 1 · Videos & names  2 · Host intro trim  3 · Edit & render (Cold Open, cuts, title slides).
 // The host intro, guest card, outro and lower thirds are put in automatically.
 const FINAL_KEYS = ["cuts", "moves", "speeds", "lower_thirds", "titles", "layouts"];
-const STEPS = ["setup", "trim", "edit"];
+const STEPS = ["setup", "trim", "edit", "social"];
 function stepOf(p) {
   const st = p?.step;
   if (STEPS.includes(st)) return st;
@@ -889,18 +897,19 @@ function stepOf(p) {
   return p && (p.intro || p.sources?.host?.name || FINAL_KEYS.some((k) => (p[k] || []).length)) ? "edit" : "setup";
 }
 const notEdit = () => stepOf(S.project) !== "edit";
+const inFinal = () => ["edit", "social"].includes(stepOf(S.project));   // steps that show the Final Preview
 /**
  * What the step-3 Final Preview plays: just the conversation with its cuts and title slides. The host intro,
  * guest card, outro, Cold Open and lower thirds are left out here so the edit stays in focus; renders use the
  * whole project.
  */
 function stepProject(p = S.project) {
-  if (stepOf(p) !== "edit") return p;
+  if (!inFinal()) return p;
   return { ...p, intro: null, host_intro: null, guest_card: false, end_card: false, preview_only: true };
 }
 function viewForStep(st) {
   if (st === "trim") return S.sources.hostintro ? "hostintro" : null;
-  if (st === "edit") return "program";
+  if (st === "edit" || st === "social") return "program";
   return null;
 }
 function setStep(step) {
@@ -910,6 +919,14 @@ function setStep(step) {
     S.project.updated = Date.now();
     scheduleSave();
   }
+  computePlan();
+  // the social post starts out as the Cold Open
+  if (step === "social" && !socialRange() && S.project.intro?.start && S.project.intro?.end) {
+    S.project.social = { start: S.project.intro.start, end: S.project.intro.end };
+  } else if (step === "social" && !socialRange() && S.tl?.duration) {   // no Cold Open: the first 30 seconds
+    S.project.social = { start: secToTc(outToSrc(0)), end: secToTc(Math.round(outToSrc(Math.min(30, S.tl.duration), true) * FPS) / FPS) };
+  }
+
   S.cutStart = null;
   closeGrade();
   if (S.view === "program") pgPause();
@@ -973,7 +990,161 @@ function renderRough() {
     if (st === "trim" && S.sources.hostintro && S.view !== "hostintro") setView("hostintro");
   }
   renderColorMatch();
+  renderSocialCard();
 }
+// ---------------------------------------------------------------- step 4 · social posts
+/** The social post part in recording seconds, or null. */
+function socialRange(p = S.project) {
+  const a = tcToSec(p?.social?.start), b = tcToSec(p?.social?.end);
+  return Number.isFinite(a) && Number.isFinite(b) && b > a ? [a, b] : null;
+}
+/** Final Preview time -> recording time (an end edge belongs to the footage before it). */
+function outToSrc(o, isEnd = false) {
+  const items = S.tl?.items || [];
+  const it = items.find((x) => (isEnd ? o > x.outStart && o <= x.outEnd : o >= x.outStart && o < x.outEnd)) || items[items.length - 1];
+  if (!it) return 0;
+  if (it.kind !== "footage") return it.srcStart ?? 0;
+  return it.srcStart + (o - it.outStart) * (it.speed || 1);
+}
+function renderSocialCard() {
+  const el = $("#socialBody");
+  if (!el) return;
+  if (!el.dataset.built) {
+    el.innerHTML = `
+      <div class="rough-row">${tcField('data-path="social.start"')}<span class="muted">→</span>${tcField('data-path="social.end"')}</div>
+      <div class="soc-prev">
+        <figure><canvas id="socPrev_9x16" width="270" height="480"></canvas><figcaption>9:16 · 1080×1920</figcaption></figure>
+        <figure><canvas id="socPrev_4x5" width="324" height="405"></canvas><figcaption>4:5 · 1080×1350</figcaption></figure>
+      </div>
+      <div id="socStatus"></div>
+      <div class="sec-foot" style="margin-top:10px"><button class="btn" data-act="goStep" data-step="edit">← Back</button><span style="flex:1"></span>
+        <button class="btn primary" data-act="socialRender" data-fmt="9x16">Render 9:16</button>
+        <button class="btn primary" data-act="socialRender" data-fmt="4x5">Render 4:5</button></div>`;
+    el.dataset.built = "1";
+  }
+  const r = socialRange(), A = S.brand.assets;
+  const segs = r && S.tl ? socialSegments(S.tl, r[0], r[1]) : [];
+  const body = segs.reduce((n, g) => n + g.dur, 0);
+  const ln = $("#socLen");
+  if (ln) ln.textContent = r ? `${fmtTc(body)} + outro` : "";
+  const st = $("#socStatus");
+  let html = "";
+  const R = S.socialRender;
+  if (R) {
+    const pct = R.phase === "audio" ? R.frac * 10 : 10 + R.frac * 90;
+    html += `<div class="progress-box"><div class="job-top"><b>${SOCIAL.formats[R.fmt].label} social post · ${R.phase === "audio" ? "mixing audio" : "compositing video"}</b>
+      <button class="btn small" data-act="cancelSocial">Cancel</button></div>
+      <div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>
+      <div class="stat">${pct.toFixed(1)}%${R.speed ? ` · ${R.speed.toFixed(1)}× real time` : ""}${R.eta ? ` · about ${fmtDur(R.eta)} left` : ""}</div></div>`;
+  }
+  for (const o of (S.socialOut || []).filter((x) => x.pid === S.project.id)) {
+    html += `<div class="out-row"><span class="pill ok">${SOCIAL.formats[o.fmt].label}</span><span class="nm">${esc(o.name)}</span>
+      <span class="muted" style="font-size:12px">${o.saved ? "Saved" : fmtSize(o.blob.size)}</span>
+      ${o.blob ? `<button class="btn small" data-act="dlSocial" data-fmt="${o.fmt}">Download</button>` : ""}</div>`;
+  }
+  const miss = [!A.socialMusic && "Social post music", !A.socialOutro916 && "Social outro 9:16", !A.socialOutro45 && "Social outro 4:5"].filter(Boolean);
+  if (miss.length) html += `<div class="muted" style="font-size:12px;margin-top:6px;color:var(--cut)">Not in Brand assets yet: ${miss.join(", ")}.</div>`;
+  if (!html) html = `<div class="muted" style="font-size:12px">Drag the blue handles on the Final Preview, or set Start and End here. Guest camera with the face centred, the guest's lower third at the start, music throughout and the social outro at the end.</div>`;
+  if (st) st.innerHTML = html;
+  $$("[data-act=socialRender]").forEach((b) => (b.disabled = !r || !!R || !!S.render));
+  drawSocialPreview(true);
+}
+let socPrevAt = 0, socCropKey = "", socCrops = {};
+/** The two formats' framing of the guest camera at the playhead (the same fixed crop the render uses). */
+function drawSocialPreview(force = false) {
+  if (stepOf(S.project) !== "social" || S.view !== "program") return;
+  const now = performance.now();
+  if (!force && now - socPrevAt < 120) return;
+  socPrevAt = now;
+  const e = elImg(pgEl("g", PG.pair));
+  const r = socialRange();
+  for (const fmt of Object.keys(SOCIAL.formats)) {
+    const cv = $(`#socPrev_${fmt}`);
+    if (!cv) continue;
+    const x = cv.getContext("2d");
+    x.fillStyle = "#1c1c24";
+    x.fillRect(0, 0, cv.width, cv.height);
+    if (!e || !r || !S.tl) continue;
+    const key = `${r}|${e.w}x${e.h}|${off()}|${S.faces.guest?.status}`;
+    if (key !== socCropKey) { socCropKey = key; socCrops = {}; }
+    socCrops[fmt] ??= socialCrop(pathFor("guest"), socialSegments(S.tl, r[0], r[1]), off(), e.w, e.h, fmt);
+    try { comp()._drawSrc(x, { img: e.img, crop: socCrops[fmt], role: "guest" }, 0, 0, cv.width, cv.height); } catch (err) { /* frame not ready */ }
+  }
+}
+/** Start/End as a pair of handles on the Final Preview; dragging shows that frame. */
+function dragSocialHandle(handle, e) {
+  const bar = $("#pgBar"), D = S.tl?.duration;
+  if (!D) return;
+  e.preventDefault();
+  e.stopPropagation();
+  handle.setPointerCapture(e.pointerId);
+  const edge = handle.dataset.edge, r = socialRange();
+  const lo = r ? S.tl.toOut(r[0]) : 0, hi = r ? S.tl.toOut(r[1]) : D;
+  let o = edge === "start" ? lo : hi;
+  const at = (ev) => { const rc = bar.getBoundingClientRect(); return Math.max(0, Math.min(1, (ev.clientX - rc.left) / rc.width)) * D; };
+  const move = (ev) => {
+    o = at(ev);
+    const sn = ev.metaKey ? null : snapPoint(o);
+    o = sn ?? Math.round(o * FPS) / FPS;
+    if (edge === "start") o = Math.min(o, hi - 1); else o = Math.max(o, lo + 1);
+    handle.style.left = `${(o / D) * 100}%`;
+    const band = $("#socBand"), a = edge === "start" ? o : lo, b = edge === "end" ? o : hi;
+    if (band) { band.style.left = `${(a / D) * 100}%`; band.style.width = `${((b - a) / D) * 100}%`; }
+    pgPause();
+    pgSeek(edge === "end" ? Math.max(0, o - 1 / FPS) : o);
+  };
+  const up = () => {
+    handle.removeEventListener("pointermove", move);
+    handle.removeEventListener("pointerup", up);
+    handle.removeEventListener("pointercancel", up);
+    const t = Math.round(outToSrc(o, edge === "end") * FPS) / FPS;
+    mutate((p) => { p.social = { ...(p.social || {}), [edge]: secToTc(t) }; });
+  };
+  handle.addEventListener("pointermove", move);
+  handle.addEventListener("pointerup", up);
+  handle.addEventListener("pointercancel", up);
+}
+async function startSocialRender(fmt) {
+  if (S.render || S.socialRender) return toast("Another render is running", true);
+  const r = socialRange();
+  if (!r) return toast("Set where the social post starts and ends first", true);
+  if (!S.sources.guest || !S.sources.host) return toast("Connect the host and guest videos first (step 1)", true);
+  if (S.faces.guest?.status === "running") return toast("Wait for face analysis to finish", true);
+  if (!window.VideoEncoder) return toast("This browser can't render video. Please use Chrome or Edge.", true);
+  const F = SOCIAL.formats[fmt];
+  const name = `${S.project.name || "episode"}_ColdOpen_${fmt}.mp4`.replace(/[\\/:*?"<>|]/g, "_");
+  let writable = null;
+  if (window.showSaveFilePicker) {
+    try {
+      const h = await showSaveFilePicker({ suggestedName: name, types: [{ description: "MP4 video", accept: { "video/mp4": [".mp4"] } }] });
+      writable = await h.createWritable();
+    } catch (e) { if (e.name === "AbortError") return; }
+  }
+  const abort = new AbortController();
+  S.socialRender = { fmt, phase: "audio", frac: 0, abort };
+  renderSocialCard();
+  let wake = null;
+  try { wake = await navigator.wakeLock?.request("screen"); } catch (e) { /* optional */ }
+  try {
+    const res = await renderSocial({
+      fmt, range: r, tl: S.tl, project: S.project, sources: S.sources, assets: S.brand.assets, path: pathFor("guest"),
+      brand: { logo: S.brand.logo, quote: S.brand.quote, fonts: S.brand.fonts }, writable, signal: abort.signal,
+      onProgress: (p) => { Object.assign(S.socialRender, p); renderSocialCard(); },
+    });
+    S.socialOut = [...(S.socialOut || []).filter((o) => o.fmt !== fmt && o.pid === S.project.id), { pid: S.project.id, fmt, name, blob: res.blob || null, saved: !res.blob }];
+    toast(`${F.label} social post done!`);
+    if (res.blob) download(res.blob, name);
+  } catch (e) {
+    if (writable) { try { await writable.abort(); } catch (x) { /* ignore */ } }
+    if (e.name === "AbortError") toast("Render cancelled");
+    else { console.error(e); toast("Render failed: " + e.message, true); }
+  } finally {
+    wake?.release?.();
+    S.socialRender = null;
+    renderSocialCard();
+  }
+}
+
 function renderColorMatch() {
   const el = $("#roughColor");
   if (!el) return;
@@ -1499,7 +1670,7 @@ function masterTime() {
 
 function seekMaster(t) {
   if (t === null || isNaN(t)) return;
-  if (S.view === "program" && S.tl && !notEdit()) { pgPause(); pgSeek(S.tl.toOut(t)); return; }   // recording time -> Final Preview
+  if (S.view === "program" && S.tl && inFinal()) { pgPause(); pgSeek(S.tl.toOut(t)); return; }   // recording time -> Final Preview
   if (S.view === "program") setView("preview");
   const v = vid();
   if (!v) return;
@@ -1902,6 +2073,7 @@ function drawPreview() {
   if (S.view === "program") {
     const label = paintOutput(c, PG.t, (role) => elImg(role === "hostintro" ? pgEl("i") : pgEl(role === "guest" ? "g" : "h", PG.pair)));
     badge.textContent = `PROGRAM · ${label} · ${fmtTc(PG.t)}`;
+    drawSocialPreview();
     return;
   }
   const v = vid();
@@ -2356,6 +2528,7 @@ function renderHostIntroBar(bar) {
 
 /** Drag a host-intro trim handle: the picture follows, the edit is saved on release. */
 function dragTrimHandle(handle, e) {
+  if (handle.closest("#pgBar")) return dragSocialHandle(handle, e);
   const bar = $("#tlBar"), dur = S.sources.hostintro?.duration;
   if (!dur) return;
   e.preventDefault();
@@ -2451,6 +2624,12 @@ function renderProgramBar() {
     const a = tl.toOut(S.cutStart), b = S.view === "program" ? PG.t : editedNow();
     const lo = Math.min(a, b), hi = Math.max(a, b);
     html += `<div class="pend" style="left:${pct(lo)}%;width:${Math.max(0.2, pct(hi) - pct(lo))}%" title="Remove (press C at the end)"></div>`;
+  }
+  const sr = stepOf(S.project) === "social" ? socialRange() : null;
+  if (sr) {
+    const x1 = tl.toOut(sr[0]), x2 = tl.toOut(sr[1]);
+    html += `<div class="soc" id="socBand" style="left:${pct(x1)}%;width:${Math.max(0.2, pct(x2) - pct(x1))}%"></div>
+      <div class="trim-h soc-h" data-edge="start" style="left:${pct(x1)}%"></div><div class="trim-h soc-h end" data-edge="end" style="left:${pct(x2)}%"></div>`;
   }
   bar.innerHTML = html + `<div class="ph"></div>`;
   const nP = 4 * S.zoom;
@@ -2661,6 +2840,9 @@ function wireEpisode() {
       download(new Blob([JSON.stringify(p, null, 2)], { type: "application/json" }), `${p.name || "episode"}.igc.json`);
     }
     else if (act === "render") startRender(!!b.dataset.draft);
+    else if (act === "socialRender") startSocialRender(b.dataset.fmt);
+    else if (act === "cancelSocial") S.socialRender?.abort.abort();
+    else if (act === "dlSocial") { const o = (S.socialOut || []).find((x) => x.fmt === b.dataset.fmt); if (o?.blob) download(o.blob, o.name); }
     else if (act === "cancelRender") S.render?.abort.abort();
     else if (act === "dlOut") download(S.lastOutput.blob, S.lastOutput.name);
     else if (act === "dlChapters") download(new Blob([S.lastOutput.chapters], { type: "text/plain" }), S.lastOutput.name.replace(/\.mp4$/, "_chapters.txt"));

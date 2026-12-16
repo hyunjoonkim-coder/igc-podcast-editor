@@ -45,7 +45,7 @@ export function musicAt(tl, project, t) {
   return out;
 }
 
-async function pickVideoConfig(W, H, draft) {
+export async function pickVideoConfig(W, H, draft) {
   const base = { width: W, height: H, framerate: FPS, bitrate: draft ? 3_000_000 : 12_000_000, avc: { format: "avc" } };
   for (const codec of ["avc1.640028", "avc1.4d0028", "avc1.42003e"]) {
     for (const hw of ["prefer-hardware", "no-preference"]) {
@@ -57,7 +57,7 @@ async function pickVideoConfig(W, H, draft) {
   throw new Error("This browser can't encode H.264. Please use the latest Chrome or Edge.");
 }
 
-async function pickAudioConfig() {
+export async function pickAudioConfig() {
   for (const codec of ["mp4a.40.2", "opus"]) {
     const cfg = { codec, sampleRate: AUDIO_RATE, numberOfChannels: 2, bitrate: 192_000 };
     const r = await AudioEncoder.isConfigSupported(cfg).catch(() => ({ supported: false }));

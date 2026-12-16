@@ -199,7 +199,7 @@ export class Compositor {
   }
 
   /** Lower third. t = seconds since the L3 started (see STYLE.l3 for the spec). */
-  drawL3(t, dur, person, layout, role) {
+  drawL3(t, dur, person, layout, role, at = null) {
     const c = this._begin();
     const L = STYLE.l3;
     const lines = personLines(person);                // a 2-line job title makes it 4 lines, same spacing
@@ -210,6 +210,7 @@ export class Compositor {
       x = (role === "guest" ? sp.rightX : sp.leftX) + 24;
       base = sp.panelY + sp.panelH - 28 - (n - 1) * L.line;
     }
+    if (at) { x = at.x; base = at.base; }            // social posts place it themselves
     const f = t * 30;                              // frames
     const end = L.inF + L.holdF + L.outF + (n - 1) * L.lineOffsetF;   // 144 f for 3 lines
     lines.forEach((text, j) => {
