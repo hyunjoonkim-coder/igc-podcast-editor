@@ -492,3 +492,5 @@ textarea.grow-lines { resize: none; line-height: 1.35; display: block; }
 .pg-bar .mk.ttl { background: var(--title); }
 .pg-bar .mk span { position: absolute; left: 5px; top: 3px; font-size: 10px; font-weight: 700; color: var(--title); white-space: nowrap; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 .pg-bar .cutpt { pointer-events: none; }
+.trim-status { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.trim-status:empty { display: none; }

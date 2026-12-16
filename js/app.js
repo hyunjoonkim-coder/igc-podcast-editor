@@ -5,6 +5,7 @@ import { analyzeFaces, CameraPath } from "./faces.js";
 import { Compositor } from "./compositor.js";
 import { CHANNELS, curvePoints, curveFn, isIdentity, gradeKey } from "./grade.js";
 import { matchGrade } from "./colormatch.js";
+import { findHostIntro } from "./autotrim.js";
 import { renderEpisode, timelineFor, musicAt, renderFramedSource } from "./render.js";
 import { parseComments, classify, planCuts } from "./review.js";
 import { initTeam, teamEnabled, teamConfig, teamUser, teamOffline, signInPassword, signInGoogle, signOut, listTeamBrand, downloadTeamFile, uploadTeamFile, removeTeamFile,
@@ -713,6 +714,7 @@ async function loadSource(role, file) {
     refresh();
     loadVideo();
     runFaces(role, file, src);
+    if (role === "hostintro") maybeAutoTrim();
   } catch (e) {
     S.faces[role] = { status: "error", error: e.message };
     renderSources();
@@ -941,6 +943,7 @@ function setupNext() {
   if (!S.sources.hostintro) { toast("No host intro video, so the episode starts with the guest card"); return setStep("edit"); }
   if (!S.project.host_intro) mutate((p) => { p.host_intro = { seq: nextSeq() }; });
   setStep("trim");
+  maybeAutoTrim();
 }
 function renderRough() {
   const st = stepOf(S.project), p = S.project;
@@ -957,12 +960,14 @@ function renderRough() {
     if (tb.dataset.sig !== sig) {
       tb.innerHTML = S.sources.hostintro && p.host_intro ? `
         <div class="rough-row">${tcBare('data-path="host_intro.start" data-clock="hostintro"')}${tcBare('data-path="host_intro.end" data-clock="hostintro"')}
-          <span style="flex:1"></span><button class="btn primary" data-act="goStep" data-step="edit">Confirm →</button></div>`
+          <span style="flex:1"></span><button class="btn primary" data-act="goStep" data-step="edit">Confirm →</button></div>
+        <div class="trim-status" id="trimStatus"></div>`
          : `<p class="muted" style="font-size:13px;margin:0 0 10px">${S.sources.hostintro ? "The host intro isn't used." : p.sources?.hostintro?.name ? "Reconnect the host intro video in step 1 to trim it." : "There's no host intro video. Add one in step 1, or skip this step."}</p>
         <div class="sec-foot"><button class="btn" data-act="goStep" data-step="setup">← Back</button><span style="flex:1"></span>
           ${S.sources.hostintro ? `<button class="btn" data-act="addHostIntro">Use the host intro</button>` : ""}<button class="btn primary" data-act="goStep" data-step="edit">Skip →</button></div>`;
       tb.dataset.sig = sig;
     }
+    renderTrimStatus();
     const hl = $("#hiLen2");
     if (hl) hl.textContent = S.tl?.hostIntroRange ? `${secToTc(S.tl.hostIntroRange[1] - S.tl.hostIntroRange[0])} long` : "";
     if (st === "trim" && S.sources.hostintro && S.view !== "hostintro") setView("hostintro");
@@ -1009,6 +1014,51 @@ async function runColorMatch(auto = false) {
   }
 }
 /** First time both cameras are in and their faces are found, match the guest's colour once. */
+// ---------------------------------------------------------------- host intro auto-trim
+/** Find "Welcome…/Today…" to "…in this episode of In Good Company" once per host intro file. */
+function maybeAutoTrim() {
+  const p = S.project, hi = p?.host_intro;
+  if (!hi || hi.auto || hi.start || hi.end || S.autoTrim || !S.sources.hostintro) return;
+  runAutoTrim();
+}
+async function runAutoTrim() {
+  const src = S.sources.hostintro, pid = S.project.id;
+  S.autoTrim = { phase: "model", frac: 0 };
+  renderTrimStatus();
+  try {
+    const r = await findHostIntro(src, { onProgress: (e) => { if (S.autoTrim) { S.autoTrim = e; renderTrimStatus(); } } });
+    if (S.project?.id !== pid || S.sources.hostintro !== src || !S.project.host_intro) return;
+    const hi0 = S.project.host_intro;
+    if (hi0.start || hi0.end) return;                       // the user trimmed it by hand meanwhile
+    mutate((p) => {
+      const hi = p.host_intro;
+      if (r.found.start) hi.start = secToTc(Math.floor(r.start * FPS) / FPS);
+      if (r.found.end) hi.end = secToTc(Math.ceil(r.end * FPS) / FPS);
+      hi.auto = { at: Date.now(), start: r.found.start, end: r.found.end };
+    });
+    if (r.found.start && stepOf(S.project) === "trim" && S.view === "hostintro") seekMaster(r.start);
+  } catch (e) {
+    console.error(e);
+    if (S.project?.id === pid && S.project.host_intro) mutate((p) => { p.host_intro.auto = { at: Date.now(), error: e.message }; });
+  } finally {
+    S.autoTrim = null;
+    renderTrimStatus();
+  }
+}
+function renderTrimStatus() {
+  const el = $("#trimStatus");
+  if (!el) return;
+  const a = S.autoTrim, done = S.project.host_intro?.auto;
+  const pct = (f) => `${Math.round((f || 0) * 100)}%`;
+  if (a) {
+    const what = a.phase === "model" ? `Getting the speech model ready (first time only) · ${pct(a.frac)}` : a.phase === "audio" ? "Reading the audio" : "Listening for “Welcome…” and “…In Good Company”";
+    el.innerHTML = `<span class="pill run">Finding the intro</span><span>${what}</span>`;
+  } else if (done?.error) el.innerHTML = `<span class="pill err">Not found</span><span>Couldn't listen to the audio. Set Start and End by hand.</span>`;
+  else if (done && (!done.start || !done.end)) el.innerHTML = `<span class="pill err">Check this</span><span>Couldn't hear ${!done.start && !done.end ? "the start or the end" : !done.start ? "“Welcome…” / “Today…”" : "“…In Good Company”"}. Set ${!done.start && !done.end ? "Start and End" : !done.start ? "Start" : "End"} by hand.</span>`;
+  else if (done) el.innerHTML = `<span class="pill ok">Trimmed automatically</span>`;
+  else el.innerHTML = "";
+}
+
 function maybeAutoMatch() {
   const p = S.project;
   if (!p || p.color_match || !isIdentity(p.grade?.guest)) return;
@@ -2586,7 +2636,7 @@ function wireEpisode() {
     else if (act === "addTitle") addTitle();
     else if (act === "addLayout") addLayout();
     else if (act === "addIntro") { mutate((p) => { p.intro = { seq: nextSeq(), start: here(), end: secToTc(masterTime() + 15), camera: "guest" }; }); revealNew("intro"); }
-    else if (act === "addHostIntro") { mutate((p) => { p.host_intro = { seq: nextSeq() }; }); revealNew("hostintro"); }
+    else if (act === "addHostIntro") { mutate((p) => { p.host_intro = { seq: nextSeq() }; }); revealNew("hostintro"); maybeAutoTrim(); }
     else if (act === "removeIntro") mutate((p) => { p.intro = null; });
     else if (act === "removeHostIntro") mutate((p) => { p.host_intro = null; });
     else if (act === "previewTitle") {
