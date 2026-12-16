@@ -210,7 +210,8 @@ export class Compositor {
       x = (role === "guest" ? sp.rightX : sp.leftX) + 24;
       base = sp.panelY + sp.panelH - 28 - (n - 1) * L.line;
     }
-    if (at) { x = at.x; base = at.base; }            // social posts place it themselves
+    let lineH = L.line;
+    if (at) { x = at.x; base = at.base; lineH = at.line ?? L.line; }   // social posts place it themselves
     const f = t * 30;                              // frames
     const end = L.inF + L.holdF + L.outF + (n - 1) * L.lineOffsetF;   // 144 f for 3 lines
     lines.forEach((text, j) => {
@@ -224,7 +225,7 @@ export class Compositor {
       // Drawn from pre-rendered images at 1/6-pixel steps, so the slow end of the landing glides
       // instead of snapping to whole pixels or going soft/sharp between them.
       const sp = this._l3Sprite(text), k = this.scale;
-      const dy = (base + j * L.line + L.rise * rise - sp.oy) * k;
+      const dy = (base + j * lineH + L.rise * rise - sp.oy) * k;
       let iy = Math.floor(dy), ph = Math.round((dy - iy) * L3_SS);
       if (ph === L3_SS) { iy += 1; ph = 0; }
       c.save();

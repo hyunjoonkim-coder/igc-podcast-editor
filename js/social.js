@@ -11,10 +11,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const SOCIAL = {
   formats: {
-    "9x16": { w: 1080, h: 1920, label: "9:16", outro: "socialOutro916", l3Bottom: 1500 },   // clear of the Reels/Shorts caption area
-    "4x5": { w: 1080, h: 1350, label: "4:5", outro: "socialOutro45", l3Bottom: 1236 },
+    // l3Bottom: baseline of the L3's last line (measured from the design references; captions go below it)
+    "9x16": { w: 1080, h: 1920, label: "9:16", outro: "socialOutro916", l3Bottom: 1403 },
+    "4x5": { w: 1080, h: 1350, label: "4:5", outro: "socialOutro45", l3Bottom: 1110 },
   },
-  l3X: 72,
+  // the episode L3 at 53 px type with 63 px leading (measured from the reference), letters start at x 84
+  l3Scale: 53 / 48,
+  l3Line: 63,
+  l3X: 80,
   faceHeight: 0.26, faceY: 0.42,         // same face size as the full-screen shots
   maxUpscale: 3,
   musicFadeOut: 1.0,                      // the music fades out over the last second of the outro
@@ -81,7 +85,7 @@ export async function renderSocial({ fmt, range, tl, project, sources, assets, p
 
   const canvas = new OffscreenCanvas(W, H);
   const comp = new Compositor(canvas);
-  comp.scale = 1;                                   // 1 px = 1 px: the L3 keeps its 48 px type
+  comp.scale = SOCIAL.l3Scale;                      // only the L3 uses it: footage and outro draw with their own transform
   await comp.setBrand(brand);
   comp.setPeople(project.people);
   comp.setGrades(project.grade);
@@ -170,9 +174,9 @@ export async function renderSocial({ fmt, range, tl, project, sources, assets, p
   const outroReader = oa?.kind === "video" ? new VideoReader(oa.src) : null;
   const person = project.people?.guest || {};
   const l3Len = person.name ? l3Duration(person) : 0;
-  const L3 = STYLE.l3;
   const nLines = Math.max(1, personLines(person).length);
-  const l3At = { x: SOCIAL.l3X, base: F.l3Bottom - (nLines - 1) * L3.line };
+  const k = SOCIAL.l3Scale;                         // drawL3 works in its own units: divide by the scale
+  const l3At = { x: SOCIAL.l3X / k, base: (F.l3Bottom - (nLines - 1) * SOCIAL.l3Line) / k, line: SOCIAL.l3Line / k };
   let crop = null;
   const N = Math.round(total * FPS);
   const t0 = performance.now();
