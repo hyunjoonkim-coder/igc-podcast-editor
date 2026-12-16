@@ -39,6 +39,7 @@ function l3Curve(f) {
   return [l3Op(f / 20), 1 - l3Pos(f / 20)];
 }
 const L3_SS = 6;
+const GC_SS = 6;                 // guest card text: supersampling and 1/6-pixel vertical steps
 // Guest card (IntroL3.mp4): null scale 0-15 f, quote opacity 0-14 f, text rise over 20 f and
 // text opacity over 18.2 f per line (starts staggered, see drawGuestCard)
 const gcScale = bezier(0.11, 0.241, 0.171, 1);
@@ -375,18 +376,33 @@ export class Compositor {
       const op = gcTextOp((f - (1.62 + 1.43 * j)) / 18.2);
       if (op <= 0.002) return;
       const dy = 60 * (1 - gcTextPos((f - (-0.72 + 1.86 * j)) / 20));
-      const sp = this._gcSprite(ln);
+      const sp = this._gcSprite(ln), k = this.scale;
+      const yb = first + ln.dy + dy;                       // baseline, frame units
       c.globalAlpha = op;
-      c.drawImage(sp.canvas, sp.x, first + ln.dy + dy - sp.oy, sp.w, sp.h);
+      if (sc === 1) {
+        // settled size: whole output pixels only, so the box-filtered edges stay crisp
+        const py = (yb - sp.oy) * k;
+        let iy = Math.floor(py), ph = Math.round((py - iy) * GC_SS);
+        if (ph === GC_SS) { iy += 1; ph = 0; }
+        c.save();
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        c.drawImage(sp.phases[ph], sp.ix, iy);
+        c.restore();
+      } else {
+        // still scaling up (frames 0-15): the 1x image through the transform (at most 2:1)
+        c.drawImage(sp.phases[0], sp.ix / k, yb - sp.oy, sp.W / k, sp.H / k);
+      }
     });
     c.globalAlpha = 1;
   }
 
-  /** A guest card line rendered once at 3x, so it scales and glides smoothly. */
+  /** A guest card line rendered once at 6x and box-filtered down to output pixels, in GC_SS
+   *  versions each shifted down by a further 1/GC_SS pixel (like the L3), so it rises smoothly and
+   *  lands with clean anti-aliased edges. Its fractional x is baked in so it is drawn at whole pixels. */
   _gcSprite(ln) {
-    const S = 3, track = (ln.track ?? -0.03) * ln.size;
+    const S = GC_SS, k = this.scale, track = (ln.track ?? -0.03) * ln.size;
     const font = `400 ${ln.size}px "${this.fonts.l3 || this.fonts.regular}"`;
-    const key = font + "|" + track + "|" + ln.text;
+    const key = font + "|" + track + "|" + k + "|" + ln.text;
     this.gcSprites ??= new Map();
     let sp = this.gcSprites.get(key);
     if (sp) return sp;
@@ -396,17 +412,42 @@ export class Compositor {
     m.letterSpacing = `${track}px`;
     const tw = m.measureText(ln.text).width;
     m.restore();
-    const pad = 20, w = Math.ceil(tw + 2 * pad), h = Math.ceil(ln.size * 1.5 + 2 * pad), oy = Math.ceil(ln.size * 1.1 + pad);
-    const cv = new OffscreenCanvas(w * S, h * S), c = cv.getContext("2d");
-    c.scale(S, S);
+    const pad = 20, oy = Math.ceil(ln.size * 1.1 + pad);
+    // the canvas adds spacing after the last letter too; shift by half of it to stay truly centred
+    const left = (STYLE.guestCardText.centerX - tw / 2 + track / 2 - pad) * k;   // output pixels
+    const ix = Math.floor(left), fx = left - ix;
+    const W = Math.ceil((tw + 2 * pad) * k + 1), H = Math.ceil((ln.size * 1.5 + 2 * pad) * k);
+    const big = new OffscreenCanvas(W * S, H * S), c = big.getContext("2d", { willReadFrequently: true });
+    c.scale(k * S, k * S);
     c.font = font;
     c.letterSpacing = `${track}px`;
     c.textBaseline = "alphabetic";
-    c.textAlign = "center";
-    c.fillStyle = STYLE.purple;
-    // the canvas also adds spacing after the last letter; shift by half of it to stay truly centred
-    c.fillText(ln.text, w / 2 + track / 2, oy);
-    sp = { canvas: cv, x: STYLE.guestCardText.centerX - w / 2, oy, w, h };
+    c.textAlign = "left";
+    c.fillStyle = "#000";
+    c.fillText(ln.text, fx / k + pad, oy);
+    // alpha only (one fill colour): sum S-wide column blocks, then S-tall row blocks per phase
+    const src = c.getImageData(0, 0, W * S, H * S).data, R = H * S;
+    const sumA = new Float32Array(R * W);
+    for (let r = 0; r < R; r++) for (let x = 0; x < W; x++) {
+      let a = 0;
+      for (let i = 0, o = (r * W * S + x * S) * 4 + 3; i < S; i++, o += 4) a += src[o];
+      sumA[r * W + x] = a;
+    }
+    const hex = STYLE.purple.replace("#", ""), cr = parseInt(hex.slice(0, 2), 16), cg = parseInt(hex.slice(2, 4), 16), cb = parseInt(hex.slice(4, 6), 16);
+    const phases = [], n = S * S;
+    for (let p = 0; p < S; p++) {
+      const out = new ImageData(W, H + 1), d = out.data;
+      for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) {
+        let a = 0;
+        for (let i = 0; i < S; i++) { const r = y * S - p + i; if (r >= 0 && r < R) a += sumA[r * W + x]; }
+        const o = (y * W + x) * 4;
+        d[o] = cr; d[o + 1] = cg; d[o + 2] = cb; d[o + 3] = a / n;
+      }
+      const pc = new OffscreenCanvas(W, H + 1);
+      pc.getContext("2d").putImageData(out, 0, 0);
+      phases.push(pc);
+    }
+    sp = { phases, ix, oy, W, H: H + 1 };
     if (this.gcSprites.size > 20) this.gcSprites.clear();
     if (document.fonts.check(font, ln.text)) this.gcSprites.set(key, sp);
     return sp;
