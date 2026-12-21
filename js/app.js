@@ -2576,6 +2576,7 @@ function snapPoints() {
   const co = S.project.intro;
   if (co) for (const v of [co.start, co.end]) { const x = tcToSec(v); if (Number.isFinite(x)) pts.push(tl.toOut(x)); }
   for (const it of tl.items) if (it.kind === "title") pts.push(it.outStart, it.outEnd);
+  if (S.project.step === "social") { const r = socialRange(); if (r) pts.push(tl.toOut(r[0]), tl.toOut(r[1])); }
   for (const c of S.project.cuts || []) {
     if (isSpeedCut(c)) continue;
     const a = tcToSec(c.start);
@@ -2853,8 +2854,17 @@ function wireEpisode() {
     else if (act === "dlOut") download(S.lastOutput.blob, S.lastOutput.name);
     else if (act === "dlChapters") download(new Blob([S.lastOutput.chapters], { type: "text/plain" }), S.lastOutput.name.replace(/\.mp4$/, "_chapters.txt"));
   });
-  scrubbable($("#tlBar"), (u) => {
-    if (S.view === "hostintro") { const d = S.sources.hostintro?.duration; if (d) { vid().pause(); vid().currentTime = u * d; updateTc(); } return; }
+  scrubbable($("#tlBar"), function (u) {
+    if (S.view === "hostintro") {                  // the playhead snaps to Start/End within ~8 px (hold ⌘ to skip)
+      const d = S.sources.hostintro?.duration;
+      if (!d) return;
+      let t = u * d;
+      const tol = (8 / Math.max(1, $("#tlBar").getBoundingClientRect().width)) * d;
+      const r = S.tl?.hostIntroRange, ev = arguments[1];
+      if (r && !ev?.metaKey) for (const p of r) if (Math.abs(p - t) <= tol) t = p;
+      vid().pause(); vid().currentTime = t; updateTc();
+      return;
+    }
     const dur = S.sources.host?.duration;
     if (!dur) return;
     if (S.view === "program") setView("preview");
