@@ -2526,7 +2526,8 @@ function renderHostIntroBar(bar) {
   updateTc();
 }
 
-/** Drag a host-intro trim handle: the picture follows, the edit is saved on release. */
+/** Drag a host-intro trim handle: the playhead stays where it is (the handle snaps to it within ~8 px,
+ *  hold Cmd to skip); the edit is saved on release. */
 function dragTrimHandle(handle, e) {
   if (handle.closest("#pgBar")) return dragSocialHandle(handle, e);
   const bar = $("#tlBar"), dur = S.sources.hostintro?.duration;
@@ -2538,8 +2539,11 @@ function dragTrimHandle(handle, e) {
   const r0 = S.tl?.hostIntroRange || [0, dur];
   let t = edge === "start" ? r0[0] : r0[1];
   const at = (ev) => { const rc = bar.getBoundingClientRect(); return Math.max(0, Math.min(1, (ev.clientX - rc.left) / rc.width)) * dur; };
+  const ph = vid().currentTime;                           // the playhead stays put; handles snap to it
   const move = (ev) => {
     t = Math.round(at(ev) * FPS) / FPS;
+    const tol = (8 / Math.max(1, bar.getBoundingClientRect().width)) * dur;
+    if (!ev.metaKey && Number.isFinite(ph) && Math.abs(t - ph) <= tol) t = Math.round(ph * FPS) / FPS;
     if (edge === "start") t = Math.min(t, r0[1] - 1); else t = Math.max(t, r0[0] + 1);
     const pctT = (t / dur) * 100;
     handle.style.left = `${pctT}%`;
@@ -2548,8 +2552,6 @@ function dragTrimHandle(handle, e) {
     const a = edge === "start" ? t : r0[0], b = edge === "end" ? t : r0[1];
     rg.style.left = `${(a / dur) * 100}%`;
     rg.style.width = `${((b - a) / dur) * 100}%`;
-    vid().pause();
-    vid().currentTime = t;                                  // see the frame you're trimming to
   };
   const up = () => {
     handle.removeEventListener("pointermove", move);
