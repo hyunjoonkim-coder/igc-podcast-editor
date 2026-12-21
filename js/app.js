@@ -1071,7 +1071,8 @@ function drawSocialPreview(force = false) {
     try { comp()._drawSrc(x, { img: e.img, crop: socCrops[fmt], role: "guest" }, 0, 0, cv.width, cv.height); } catch (err) { /* frame not ready */ }
   }
 }
-/** Start/End as a pair of handles on the Final Preview; dragging shows that frame. */
+/** Start/End as a pair of handles on the Final Preview. The playhead stays where it is; handles snap to it
+ *  and to edit points within ~8 px (hold Cmd to skip). */
 function dragSocialHandle(handle, e) {
   const bar = $("#pgBar"), D = S.tl?.duration;
   if (!D) return;
@@ -1082,16 +1083,19 @@ function dragSocialHandle(handle, e) {
   const lo = r ? S.tl.toOut(r[0]) : 0, hi = r ? S.tl.toOut(r[1]) : D;
   let o = edge === "start" ? lo : hi;
   const at = (ev) => { const rc = bar.getBoundingClientRect(); return Math.max(0, Math.min(1, (ev.clientX - rc.left) / rc.width)) * D; };
+  const ph = PG.t;                                        // the playhead stays put; handles snap to it too
   const move = (ev) => {
     o = at(ev);
-    const sn = ev.metaKey ? null : snapPoint(o);
+    let sn = ev.metaKey ? null : snapPoint(o);
+    if (!ev.metaKey && Number.isFinite(ph)) {
+      const tol = (8 / Math.max(1, bar.getBoundingClientRect().width)) * D;
+      if (Math.abs(ph - o) <= tol && (sn === null || Math.abs(ph - o) < Math.abs(sn - o))) sn = Math.round(ph * FPS) / FPS;
+    }
     o = sn ?? Math.round(o * FPS) / FPS;
     if (edge === "start") o = Math.min(o, hi - 1); else o = Math.max(o, lo + 1);
     handle.style.left = `${(o / D) * 100}%`;
     const band = $("#socBand"), a = edge === "start" ? o : lo, b = edge === "end" ? o : hi;
     if (band) { band.style.left = `${(a / D) * 100}%`; band.style.width = `${((b - a) / D) * 100}%`; }
-    pgPause();
-    pgSeek(edge === "end" ? Math.max(0, o - 1 / FPS) : o);
   };
   const up = () => {
     handle.removeEventListener("pointermove", move);
