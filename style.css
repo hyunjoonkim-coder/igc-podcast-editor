@@ -457,12 +457,9 @@ textarea.grow-lines { resize: none; line-height: 1.35; display: block; }
 #epWrap[data-step="setup"] .final-only, #epWrap[data-step="trim"] .final-only,
 #epWrap:not([data-step="social"]) .social-only,
 #epWrap[data-step="social"] .setup-only, #epWrap[data-step="social"] .trim-only, #epWrap[data-step="social"] .edit-only { display: none !important; }
-#epWrap[data-step="social"] .ep { grid-template-columns: minmax(0, 900px); justify-content: center; }
-#epWrap[data-step="social"] .ep-right { display: none; }
 #epWrap[data-step="setup"] .ep { grid-template-columns: minmax(0, 760px); justify-content: center; }
 #epWrap[data-step="setup"] .ep-left { display: none; }
-#epWrap[data-step="trim"] .ep { grid-template-columns: minmax(0, 900px); justify-content: center; }
-#epWrap[data-step="trim"] .ep-right { display: none; }
+#epWrap[data-step="setup"] #trCard, #epWrap[data-step="trim"] #srcCard, #epWrap[data-step="social"] #srcCard { display: none; }
 #epWrap[data-step="edit"] .edit-gap { margin-top: 10px; }
 .step-bar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .step-bar button.done b { background: var(--purple-soft); color: var(--purple); }
@@ -512,3 +509,21 @@ textarea.grow-lines { resize: none; line-height: 1.35; display: block; }
 .soc-prev canvas { width: 135px; height: auto; border-radius: 6px; background: #1c1c24; }
 .soc-prev canvas#socPrev_4x5 { width: 162px; }
 .soc-prev figcaption { font-size: 11px; color: var(--muted, #8a8c99); }
+
+/* --- transcript (step 3) --- */
+.tr-text { max-height: min(620px, calc(100vh - 220px)); overflow: auto; margin: -4px -6px 0 0; padding-right: 8px; line-height: 1.6; cursor: text; }
+.tr-p { margin-bottom: 14px; }
+.tr-p p { margin: 2px 0 0; }
+.tr-who { font-size: 12px; font-weight: 700; color: var(--purple-2); user-select: none; }
+.tr-who.guest { color: var(--title); }
+.tr-who i { font: 400 11px var(--mono); color: var(--muted); margin-left: 8px; }
+.tr-text [data-i] { border-radius: 3px; }
+.tr-text [data-i]:hover { background: var(--bg); }
+.tr-text [data-i].now { background: var(--purple-soft); }
+.tr-text [data-i].out { opacity: .38; }
+.tr-text [data-i].pend { background: var(--cut-soft); }
+.tr-text [data-i].cut { color: var(--cut); text-decoration: line-through; opacity: .6; }
+.tr-err { margin: 0 0 8px; font-size: 13px; color: var(--cut); }
+#trPop { position: fixed; z-index: 60; display: flex; gap: 6px; padding: 4px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(28, 28, 36, .18); }
+#trPop .danger { background: var(--cut); border-color: var(--cut); color: #fff; }
+#trPop kbd { background: rgba(255, 255, 255, .25); border: 0; color: inherit; }

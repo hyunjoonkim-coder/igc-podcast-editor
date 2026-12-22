@@ -6,6 +6,7 @@ import { Compositor } from "./compositor.js";
 import { CHANNELS, curvePoints, curveFn, isIdentity, gradeKey } from "./grade.js";
 import { matchGrade } from "./colormatch.js";
 import { findHostIntro } from "./autotrim.js";
+import { transcriptKey, transcribe, paragraphs, cutRange, keepRange } from "./transcript.js";
 import { SOCIAL, socialSegments, socialCrop, socialDuration, renderSocial } from "./social.js";
 import { renderEpisode, timelineFor, musicAt, renderFramedSource } from "./render.js";
 import { parseComments, classify, planCuts } from "./review.js";
@@ -525,6 +526,7 @@ async function openEpisode(id) {
   }
   if (!p) { $("#main").innerHTML = `<div class="home"><h1>Episode not found</h1><p class="muted">${teamUser() ? "" : "If it was shared with the team, sign in to open it."}</p></div>`; return; }
   for (const u of Object.values(S.urls)) URL.revokeObjectURL(u);
+  resetTranscript();
   if (!STEPS.includes(p.step)) p.step = stepOf(p);       // fixed from now on: only Next / the step buttons move it
   Object.assign(S, { project: p, sources: {}, urls: {}, faces: {}, history: [], future: [], markIn: null, markOut: null, role: "host", tl: null });
   buildEpisode();
@@ -846,7 +848,9 @@ function buildEpisode() {
     </div>
 
     <div class="ep-right" id="editor">
-      <div class="card sec"><div class="card-h"><span class="setup-only">Source videos</span><span class="edit-only">Mic levels</span></div>
+      <div class="card" id="trCard"><div class="card-h"><span>Transcript</span></div>
+        <div class="card-b" id="trBody"></div></div>
+      <div class="card sec" id="srcCard"><div class="card-h"><span class="setup-only">Source videos</span><span class="edit-only">Mic levels</span></div>
         <div class="card-b">
           <div class="upload" id="src_host"></div>
           <div class="upload" id="src_guest"></div>
@@ -866,6 +870,7 @@ function buildEpisode() {
       <div class="card sec setup-only" id="setupCard"><div class="card-b">
         <div class="sec-foot"><span class="muted" style="font-size:12px;flex:1" id="setupMsg"></span>
           <button class="btn primary" data-act="setupNext">Next: trim the host intro →</button></div>
+        <div class="muted" style="font-size:12px;margin-top:8px" id="trSetup"></div>
       </div></div>
 
     </div>
@@ -936,6 +941,9 @@ function setStep(step) {
   if (v && S.view !== v) setView(v);
   refresh(true);
   $("#main").scrollTop = 0;
+  // steps 2 and 4: show the part of the transcript that is used
+  const box = $("#trText"), first = keptPart() && box?.querySelector("[data-i]:not(.out)");
+  if (first) box.scrollTop += first.getBoundingClientRect().top - box.getBoundingClientRect().top - 40;
 }
 function renderStepBar() {
   const st = stepOf(S.project);
@@ -992,6 +1000,272 @@ function renderRough() {
   renderColorMatch();
   renderSocialCard();
 }
+// ---------------------------------------------------------------- transcript: cut by selecting words
+// Two transcripts per episode, made as soon as the videos are in: "talk" (host + guest; steps 3 and 4) and
+// "intro" (host intro video; step 2). S.tr is the one the current step shows:
+// { key, status: "wait" | "loading" | "idle" | "running" | "done" | "error", list: words in reading order, … }
+S.trs = {};
+Object.defineProperty(S, "tr", { get: () => S.trs[stepOf(S.project) === "trim" ? "intro" : "talk"] });
+function newTranscript(kind, key = null) {
+  const tr = { kind, key, status: key ? "loading" : "wait" };
+  tr.words = new Promise((resolve, reject) => Object.assign(tr, { resolve, reject }));     // for the auto-trim
+  tr.words.catch(() => {});
+  return tr;
+}
+function dropTranscript(kind) {
+  const tr = S.trs[kind];
+  tr?.job?.cancel();
+  tr?.reject(new DOMException("Cancelled", "AbortError"));
+  S.trs[kind] = newTranscript(kind);
+}
+function resetTranscript() { dropTranscript("talk"); dropTranscript("intro"); }
+resetTranscript();
+/** Follow the loaded videos: load a saved transcript, or start making one. */
+function syncTranscript() {
+  const p = S.project, { host, guest, hostintro } = S.sources;
+  syncOne("talk", host && (guest || !p.sources?.guest?.name) ? transcriptKey(S.sources, off()) : null, !!guest);
+  syncOne("intro", hostintro ? transcriptKey({ host: hostintro }, 0) : null, true);
+  renderTranscript();
+}
+async function syncOne(kind, key, auto) {
+  if (S.trs[kind].key !== key) {
+    dropTranscript(kind);
+    if (!key) return;
+    const tr = S.trs[kind] = newTranscript(kind, key);
+    const words = await dbGet("faces", key).catch(() => null);   // (any per-file analysis is kept in this store)
+    if (S.trs[kind] !== tr) return;
+    if (words) setTranscript(tr, words); else tr.status = "idle";
+    renderTranscript();
+  }
+  const tr = S.trs[kind];
+  if (auto && tr.status === "idle" && !tr.stopped && !S.render && !S.socialRender) runTranscript(tr);
+}
+function setTranscript(tr, words) {
+  const paras = paragraphs(words), list = paras.flatMap((x) => x.words);
+  Object.assign(tr, { status: "done", paras, list, job: null, byTime: list.map((w, i) => [w[1], i]).sort((a, b) => a[0] - b[0]) });
+  tr.resolve(words);
+}
+let modelGate = Promise.resolve();                         // the second job waits until the first has the speech model
+async function runTranscript(tr) {
+  if (tr.job || !tr.key || tr.status === "running") return;
+  Object.assign(tr, { status: "running", phase: "audio", frac: 0, stopped: false });
+  renderTranscript();
+  const gate = modelGate;
+  let open;
+  modelGate = new Promise((r) => { open = r; });
+  await gate;
+  if (S.trs[tr.kind] !== tr || tr.stopped) { open(); return; }
+  tr.job = transcribe(tr.kind === "intro" ? { host: S.sources.hostintro } : S.sources, tr.kind === "intro" ? 0 : off(), (e) => {
+    if (e.phase === "listen" && tr.phase !== "listen") { tr.t0 = performance.now(); open(); }
+    Object.assign(tr, e);
+    if (S.trs[tr.kind] !== tr) return;
+    if (tr.kind === "intro" && S.autoTrim) { S.autoTrim = { phase: e.phase, frac: e.frac }; renderTrimStatus(); }
+    renderTranscript();
+  });
+  try {
+    const words = await tr.job.promise;
+    await dbPut("faces", words, tr.key);
+    if (S.trs[tr.kind] === tr) setTranscript(tr, words);
+  } catch (e) {
+    tr.job = null;
+    tr.stopped = true;                                     // not started again by itself
+    tr.status = e.name === "AbortError" ? "idle" : "error";
+    if (tr.status === "error") { console.error(e); tr.error = e.message; }
+    tr.reject(e);
+  } finally { open(); }
+  if (S.trs[tr.kind] === tr) renderTranscript();
+}
+function cancelTranscript(tr) {
+  tr.stopped = true;
+  if (tr.job) tr.job.cancel(); else { tr.status = "idle"; renderTranscript(); }
+}
+const TR_PHASE = { audio: "Reading the audio", model: "Getting the speech model ready", listen: "Listening" };
+const trProgress = (tr) => `${TR_PHASE[tr.phase]} · ${Math.round((tr.frac || 0) * 100)}%`;
+function renderTranscript() {
+  const box = $("#trBody"), tr = S.tr;
+  if (!box) return;
+  const talk = S.trs.talk;
+  $("#trSetup").textContent = talk.status === "running" ? `Making the transcript in the background: ${trProgress(talk)}. You can go on.` : talk.status === "done" ? "Transcript ready." : "";
+  if (tr.status === "done") {
+    if (box._tr !== tr) {
+      box._tr = tr;
+      let i = 0;
+      const name = (who) => esc(S.project.people?.[ROLES[who]]?.name || (who ? "Guest" : "Host"));
+      box.innerHTML = tr.list.length ? `<div class="tr-text" id="trText">${tr.paras.map((x) => `<div class="tr-p"><div class="tr-who ${ROLES[x.who]}">${name(x.who)}<i>${secToTc(x.start).slice(0, 8)}</i></div><p>${x.words.map((w) => `${/^\s/.test(w[3]) ? " " : ""}<span data-i="${i++}">${esc(w[3].trim())}</span>`).join("")}</p></div>`).join("")}</div>` : `<div class="empty">No speech was found in these videos.</div>`;
+      tr.els = $$("#trText [data-i]");
+      tr.sig = null; tr.now = -1;
+    }
+    paintTranscript();
+    return;
+  }
+  if (box._tr !== null) { box._tr = null; box.innerHTML = ""; }
+  const pct = Math.round((tr.frac || 0) * 100);
+  if (tr.status === "running") {
+    const left = tr.phase === "listen" && tr.frac > 0.03 ? ` · about ${fmtDur(((performance.now() - tr.t0) / 1000) * (1 / tr.frac - 1))} left` : "";
+    if (!$("#trBar")) box.innerHTML = `<div class="muted" id="trWhat"></div><div class="bar" style="margin:8px 0 10px"><i id="trBar"></i></div><button class="btn small" data-act="cancelTranscript">Cancel</button>`;
+    $("#trWhat").textContent = trProgress(tr) + left;
+    $("#trBar").style.width = pct + "%";
+  } else if (tr.status === "loading") box.innerHTML = "";
+  else if (tr.status === "wait") box.innerHTML = `<div class="empty">${tr.kind === "intro" ? "There's no host intro video." : "Connect the host and guest videos to make a transcript."}</div>`;
+  else box.innerHTML = `${tr.status === "error" ? `<p class="tr-err">Couldn't make the transcript: ${esc(tr.error)}</p>` : ""}<p class="muted" style="margin:0 0 10px;font-size:13px">It's made on this computer; you can keep working while it runs.</p>
+    <button class="btn primary" data-act="transcribe">${tr.status === "error" ? "Try again" : "Make transcript"}</button>`;
+}
+const removeCuts = () => (S.project.cuts || []).filter((c) => !isSpeedCut(c)).map((c) => ({ c, a: tcToSec(c.start), b: tcToSec(c.end) })).filter((x) => x.b > x.a);
+const wordMid = (w) => (w[1] + w[2]) / 2;
+/** Steps 2 and 4 use one part of the recording: [start, end] of the host intro or the social post. */
+function keptPart() {
+  const st = stepOf(S.project), h = S.project.host_intro;
+  if (st === "social") return socialRange();
+  if (st !== "trim" || !h) return null;
+  return [tcToSec(h.start) || 0, tcToSec(h.end) || Infinity];
+}
+/** Use the selected words as the host intro (step 2) or the social post (step 4). */
+function trKeep([i, j]) {
+  const [a, b] = keepRange(S.tr.list, i, j), intro = S.tr.kind === "intro";
+  const start = secToTc(Math.floor(a * FPS) / FPS), end = secToTc(Math.ceil(b * FPS) / FPS);
+  getSelection().removeAllRanges();
+  mutate((p) => { const k = intro ? "host_intro" : "social"; p[k] = { ...(p[k] || { seq: nextSeq() }), start, end }; });
+  seekMaster(tcToSec(start));
+}
+/** Strike through every word that is cut, however it was cut; dim what steps 2 and 4 leave out. */
+function paintTranscript() {
+  const tr = S.tr, cuts = tr.kind === "intro" ? [] : removeCuts(), keep = keptPart();
+  const sig = cuts.map((x) => x.a + "-" + x.b).join() + "|" + keep;
+  if (tr.sig === sig) return;
+  tr.sig = sig;
+  tr.list.forEach((w, i) => {
+    const m = wordMid(w), c = tr.els[i].classList;
+    c.toggle("cut", cuts.some((x) => m >= x.a && m < x.b));
+    c.toggle("out", !!keep && (m < keep[0] || m >= keep[1]));
+  });
+}
+/** The word last clicked, while the playhead is still where that click put it; else null. */
+function clickedWord() {
+  const at = S.tr.at;
+  return at && S.tr.status === "done" && S.view === "program" && !PG.playing && PG.t === at.t ? at.i : null;
+}
+/** While a remove is open (C pressed once), tint the words it would take. */
+function paintPending() {
+  const tr = S.tr;
+  if (tr.status !== "done" || !tr.els) return;
+  const open = S.cutStart !== null && S.cutStart !== undefined;
+  if (!open && !tr.pend) return;
+  tr.pend = open;
+  const w = clickedWord(), w0 = S.cutWord ?? null, t = w === null ? masterTime() : tr.list[w][1];
+  const a = Math.min(S.cutStart, t), b = Math.max(S.cutStart, t);
+  const both = w !== null && w0 !== null, i0 = Math.min(w, w0), i1 = Math.max(w, w0);
+  tr.els.forEach((el, i) => { const m = wordMid(tr.list[i]); el.classList.toggle("pend", open && (both ? i >= i0 && i <= i1 : i === w || i === w0 || (m >= a && m < b))); });
+}
+/** Mark the word being said and keep it in sight while playing. */
+function trFollow(playing) {
+  const tr = S.tr;
+  if (tr.status !== "done" || !tr.els?.length || stepOf(S.project) === "setup") return;
+  if (tr.kind === "intro" && S.view !== "hostintro") return;
+  const t = masterTime() + 0.01;
+  let lo = 0, hi = tr.byTime.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (tr.byTime[m][0] <= t) lo = m + 1; else hi = m; }
+  const i = clickedWord() ?? (lo ? tr.byTime[lo - 1][1] : -1);
+  if (i === tr.now) return;
+  tr.els[tr.now]?.classList.remove("now");
+  tr.now = i;
+  paintPending();
+  const el = tr.els[i], box = $("#trText");
+  if (!el?.isConnected) return;
+  el.classList.add("now");
+  if (!playing || trSelection() || performance.now() - (tr.touched || -1e9) < 3000) return;
+  const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+  if (r.top < b.top + 20 || r.bottom > b.bottom - 40) box.scrollTop += r.top - b.top - b.height / 3;
+}
+/** The selected words as [first, last] indexes (whole words), or null. */
+function trSelection() {
+  const sel = getSelection(), box = $("#trText"), els = S.tr.els;
+  if (!box || !els?.length || !sel.rangeCount || sel.isCollapsed) return null;
+  const r = sel.getRangeAt(0);
+  if (!r.intersectsNode(box) || !box.contains(sel.anchorNode)) return null;
+  const find = (test) => { let lo = 0, hi = els.length; while (lo < hi) { const m = (lo + hi) >> 1; if (test(els[m].firstChild)) hi = m; else lo = m + 1; } return lo; };
+  let i = find((n) => r.comparePoint(n, n.length) >= 0), j = find((n) => r.comparePoint(n, 0) > 0) - 1;
+  if (els[i] && r.startContainer === els[i].firstChild && r.startOffset === r.startContainer.length) i++;
+  if (els[j] && r.endContainer === els[j].firstChild && r.endOffset === 0) j--;
+  return i <= j ? [i, j] : null;
+}
+function trRemove([i, j]) {
+  let [a, b] = cutRange(S.tr.list, i, j);
+  a = Math.round(a * FPS) / FPS; b = Math.max(a + 1 / FPS, Math.round(b * FPS) / FPS);
+  getSelection().removeAllRanges();
+  // joins plain removes it touches; ones with a review note stay as they are
+  const join = removeCuts().filter((x) => !x.c.note && x.a <= b + 1.5 / FPS && x.b >= a - 1.5 / FPS);
+  for (const x of join) { a = Math.min(a, x.a); b = Math.max(b, x.b); }
+  S.cutStart = null;
+  mutate((p) => {
+    p.cuts = p.cuts.filter((c) => !join.some((x) => x.c.id === c.id));
+    p.cuts.push({ id: uid(), seq: nextSeq(), start: secToTc(a), end: secToTc(b) });
+  });
+  revealNew("cuts");
+  renderMarks();
+  seekMaster(a);
+}
+function trRestore([i, j]) {
+  const list = S.tr.list, [a, b] = cutRange(list, i, j), keep = new Set(list.slice(i, j + 1));
+  getSelection().removeAllRanges();
+  // what is left of a remove on either side stays only if it still holds words
+  const holds = (x, y) => list.some((w) => !keep.has(w) && wordMid(w) >= x && wordMid(w) < y);
+  mutate((p) => {
+    const out = [];
+    for (const c of p.cuts) {
+      const x = tcToSec(c.start), y = tcToSec(c.end);
+      if (isSpeedCut(c) || !(x < b && y > a)) { out.push(c); continue; }
+      if (holds(x, a)) out.push({ ...c, end: secToTc(a) });
+      if (holds(b, y)) out.push({ ...c, id: uid(), start: secToTc(b) });
+    }
+    p.cuts = out;
+  });
+  seekMaster(a);
+}
+/** Remove / Restore button next to the selected words. */
+let trDown = false;
+function renderTrPop() {
+  const pick = trDown ? null : trSelection();
+  let pop = $("#trPop");
+  if (!pick) { pop?.remove(); return; }
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.id = "trPop";
+    pop.addEventListener("pointerdown", (e) => e.preventDefault());         // keep the selection
+    pop.addEventListener("click", (e) => { const s = trSelection(), b = e.target.closest("button"); if (s && b) ({ cut: trRemove, restore: trRestore, keep: trKeep })[b.dataset.tr](s); });
+    document.body.appendChild(pop);
+  }
+  const els = S.tr.els.slice(pick[0], pick[1] + 1), n = els.filter((x) => x.classList.contains("cut")).length;
+  pop.innerHTML = notEdit() ? `<button class="btn small primary" data-tr="keep">${S.tr.kind === "intro" ? "Use as the host intro" : "Use for the post"}</button>` : (n < els.length ? `<button class="btn small danger" data-tr="cut">Remove <kbd>C</kbd></button>` : "") + (n ? `<button class="btn small" data-tr="restore">Restore</button>` : "");
+  const box = $("#trText").getBoundingClientRect(), r = els[els.length - 1].getBoundingClientRect(), w = pop.offsetWidth;
+  const y = Math.min(box.bottom - 38, Math.max(box.top, r.bottom + 6));
+  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w / 2)) + "px";
+  pop.style.top = y + "px";
+}
+document.addEventListener("selectionchange", renderTrPop);
+document.addEventListener("pointerdown", (e) => { if (e.target.closest?.("#trText")) { trDown = true; S.tr.touched = performance.now(); } }, true);
+for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { if (trDown) { trDown = false; setTimeout(renderTrPop); } }, true);
+document.addEventListener("wheel", (e) => { if (e.target.closest?.("#trText")) S.tr.touched = performance.now(); }, { passive: true });
+document.addEventListener("scroll", () => { if ($("#trPop")) renderTrPop(); }, true);
+document.addEventListener("click", (e) => {
+  const el = e.target.closest?.("#trText [data-i]");
+  if (!el || !getSelection().isCollapsed) return;
+  const tr = S.tr, i = Number(el.dataset.i), m = wordMid(tr.list[i]);
+  // (with a remove open, a removed word can be its other end too)
+  if (notEdit() || !el.classList.contains("cut") || (S.cutStart !== null && S.cutStart !== undefined)) {
+    seekMaster(tr.list[i][1]);
+    tr.at = { i, t: PG.t };
+    updateTc();
+    paintPending();
+    return;
+  }
+  // a removed word: select everything around it that went with the same remove
+  const x = removeCuts().find((q) => m >= q.a && m < q.b);
+  const inCut = (k) => { const v = tr.list[k] && wordMid(tr.list[k]); return v >= x.a && v < x.b; };
+  let a = i, b = i;
+  while (inCut(a - 1)) a--;
+  while (inCut(b + 1)) b++;
+  getSelection().setBaseAndExtent(tr.els[a].firstChild, 0, tr.els[b].firstChild, tr.els[b].firstChild.length);
+});
 // ---------------------------------------------------------------- step 4 · social posts
 /** The social post part in recording seconds, or null. */
 function socialRange(p = S.project) {
@@ -1201,7 +1475,7 @@ async function runAutoTrim() {
   S.autoTrim = { phase: "model", frac: 0 };
   renderTrimStatus();
   try {
-    const r = await findHostIntro(src, { onProgress: (e) => { if (S.autoTrim) { S.autoTrim = e; renderTrimStatus(); } } });
+    const r = await findHostIntro(src, await S.trs.intro.words);
     if (S.project?.id !== pid || S.sources.hostintro !== src || !S.project.host_intro) return;
     const hi0 = S.project.host_intro;
     if (hi0.start || hi0.end) return;                       // the user trimmed it by hand meanwhile
@@ -1213,11 +1487,12 @@ async function runAutoTrim() {
     });
     if (r.found.start && stepOf(S.project) === "trim" && S.view === "hostintro") seekMaster(r.start);
   } catch (e) {
-    console.error(e);
-    if (S.project?.id === pid && S.project.host_intro) mutate((p) => { p.host_intro.auto = { at: Date.now(), error: e.message }; });
+    if (e.name !== "AbortError") console.error(e);
+    if (S.project?.id === pid && S.sources.hostintro === src && S.project.host_intro) mutate((p) => { p.host_intro.auto = { at: Date.now(), error: e.message }; });
   } finally {
     S.autoTrim = null;
     renderTrimStatus();
+    if (S.sources.hostintro && S.sources.hostintro !== src) maybeAutoTrim();     // another file came in meanwhile
   }
 }
 function renderTrimStatus() {
@@ -1260,6 +1535,7 @@ function refresh(full = false) {
   renderTeamTag();
   renderEditList(full);                          // build rows first so their fields get filled below
   renderRough();
+  syncTranscript();
   $$("#main [data-path]").forEach((el) => {
     if (el === document.activeElement && !full) return;
     let v = getPath(p, el.dataset.path);
@@ -2110,6 +2386,7 @@ function updateTc() {
   const pph = $("#pgBar .ph");
   if (pph && S.tl) pph.style.left = (Math.max(0, Math.min(1, (prog ? PG.t : previewOut(masterTime()) ?? 0) / S.tl.duration)) * 100) + "%";
   const playing = prog ? PG.playing : vid()?.paused === false;
+  trFollow(playing);
   $("#playBtn").textContent = playing ? "❚❚" : "▶";
   if (playing && S.zoom > 1) followPlayhead();
   // stretch the pending-cut highlight to the playhead (no full redraw)
@@ -2131,6 +2408,7 @@ function tick() {
   if (S.route.page === "ep" && vid()) {
     if (S.view === "program") { pgTick(); updateTc(); }
     else if (!vid().paused) { updateTc(); syncAux(); }
+    stopAtEnd();
     if (S.preview) drawPreview();
   }
   requestAnimationFrame(tick);
@@ -2139,13 +2417,41 @@ function tick() {
 // Backup clock: some browsers throttle animation frames while the page looks idle (all the
 // playing <video> elements are hidden), which would freeze the edited-view playhead.
 setInterval(() => {
-  if (S.route.page === "ep" && S.view === "program" && PG.playing) { pgTick(); updateTc(); drawPreview(); }
+  if (S.route.page !== "ep") return;
+  if (S.view === "program" && PG.playing) { pgTick(); updateTc(); drawPreview(); }
+  stopAtEnd();
 }, 40);
 
+/** Steps 2 and 4 play only the chosen part: [start, end] on the bar being played, or null. */
+function playRange() {
+  const st = stepOf(S.project);
+  if (st === "trim" && S.view === "hostintro") return S.tl?.hostIntroRange || null;
+  const r = st === "social" && S.view === "program" && S.tl ? socialRange() : null;
+  if (!r) return null;
+  const last = S.tl.items.find((x) => x.part === "main" && r[1] > x.srcStart && r[1] <= x.srcStart + x.srcDur + 1e-6);
+  const a = S.tl.toOut(r[0]), b = last ? last.outStart + (r[1] - last.srcStart) / (last.speed || 1) : S.tl.toOut(r[1]);
+  return b > a ? [a, b] : null;
+}
+/** Stop on the last frame of the chosen part. */
+function stopAtEnd() {
+  const prog = S.view === "program", v = vid();
+  if (prog ? !PG.playing : !v || v.paused) return;
+  const r = playRange();
+  if (!r || (prog ? PG.t : v.currentTime) < r[1] - 0.5 / FPS) return;
+  const t = r[1] - 0.9 / FPS;
+  if (prog) { pgPause(); pgSeek(t); } else { v.pause(); v.currentTime = t; updateTc(); }
+}
+
 function togglePlay() {
-  if (S.view === "program") { PG.playing ? pgPause() : pgPlay(); return; }
+  const r = playRange(), outside = (t) => r && (t < r[0] - 0.5 / FPS || t >= r[1] - 1.5 / FPS);   // then play from Start
+  if (S.view === "program") {
+    if (PG.playing) return pgPause();
+    if (outside(PG.t)) PG.t = r[0];
+    return pgPlay();
+  }
   const v = vid();
   if (!v.readyState) return;
+  if (v.paused && outside(v.currentTime)) v.currentTime = r[0];
   v.paused ? v.play() : v.pause();
   setTimeout(() => { updateTc(); syncAux(true); }, 30);
 }
@@ -2180,6 +2486,8 @@ function followPlayhead(center = false) {
 }
 
 function renderMarks() {
+  if (S.cutStart === null || S.cutStart === undefined) S.cutWord = null;
+  paintPending();
   const cutting = S.cutStart !== null && S.cutStart !== undefined;   // orange playheads while a cut is open
   $("#tlBar")?.classList.toggle("cutting", cutting);
   $("#pgBar")?.classList.toggle("cutting", cutting);
@@ -2675,15 +2983,19 @@ function commitInput(el) {
 
 /** C pressed: first press marks where the cut starts, the second press makes the cut. */
 function cutKey() {
-  const t = masterTime();
+  const w = clickedWord(), t = w === null ? masterTime() : S.tr.list[w][1];
   if (S.cutStart === null || S.cutStart === undefined) {
     S.cutStart = t;
+    S.cutWord = w;
     renderMarks();
-    toast("Remove start marked · move to the end and press C again (Esc to cancel)");
+    toast(w === null ? "Remove start marked · move to the end and press C again (Esc to cancel)" : "Remove starts at this word · click the last word and press C again (Esc to cancel)");
     return;
   }
-  let a = S.cutStart, b = t;
-  if (b < a) [a, b] = [b, a];
+  // words clicked in the transcript are removed whole, the last one included
+  const w0 = S.cutWord ?? null;
+  if (w !== null && w0 !== null) return trRemove([Math.min(w, w0), Math.max(w, w0)]);
+  const wordEnd = (i) => (i === null ? 0 : cutRange(S.tr.list, i, i)[1]);
+  let a = Math.min(S.cutStart, t), b = Math.max(S.cutStart, t, wordEnd(w), wordEnd(w0));
   S.cutStart = null;
   if (b - a < 1 / FPS) { renderMarks(); return toast("The part to remove needs at least one frame", true); }
   mutate((p) => { p.cuts.push({ id: uid(), seq: nextSeq(), start: secToTc(a), end: secToTc(b) }); });
@@ -2816,6 +3128,8 @@ function wireEpisode() {
     }
     else if (act === "remove") mutate((p) => { p[b.dataset.list] = p[b.dataset.list].filter((x) => x.id !== b.dataset.id); });
     else if (act === "addCut") cutKey();
+    else if (act === "transcribe") runTranscript(S.tr);
+    else if (act === "cancelTranscript") cancelTranscript(S.tr);
     else if (act === "reviewImport") openReviewImport();
     else if (act === "reviewReport") showReviewReport(S.project.review_import);
     else if (act === "addL3") addL3();
@@ -3000,6 +3314,9 @@ document.addEventListener("keydown", (e) => {
   if (S.route.page !== "ep" || !vid() || !$("#modal").classList.contains("hidden")) return;
   if (inField) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const picked = trSelection();
+  if (picked && !notEdit() && (e.key === "Delete" || e.key === "Backspace" || code === "KeyC" || /^[cCㅊ]$/.test(e.key))) { e.preventDefault(); trRemove(picked); return; }
+  if (picked && e.key === "Escape") { getSelection().removeAllRanges(); return; }
   if (e.key === " ") { e.preventDefault(); togglePlay(); }
   else if (e.key === "ArrowLeft") { e.preventDefault(); stepFrames(e.shiftKey ? -FPS : -1); }
   else if (e.key === "ArrowRight") { e.preventDefault(); stepFrames(e.shiftKey ? FPS : 1); }

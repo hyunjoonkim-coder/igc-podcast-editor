@@ -1,45 +1,18 @@
 // Finds the host intro inside the host intro recording: from "Welcome to In Good Company…" (or
-// "Today…") to "…in this episode of In Good Company". Speech is transcribed in the browser with
-// Whisper (transformers.js); nothing is uploaded. The model (~80 MB) is downloaded once and cached.
+// "Today…") to "…in this episode of In Good Company". Works on the host
+// intro's transcript (transcript.js); nothing is uploaded.
 import { AudioStream } from "./media.js";
 
-const LIB = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1";
-const MODEL = "Xenova/whisper-base.en";
 const RATE = 16000;
 const MAX_SECONDS = 10 * 60;          // only the first 10 minutes of the file are searched
 
-let asrPromise = null;
-function loadAsr(onProgress) {
-  if (!asrPromise) {
-    asrPromise = (async () => {
-      const T = await import(LIB);
-      const files = new Map();
-      const progress_callback = (e) => {
-        if (e.status !== "progress" || !e.total) return;
-        files.set(e.file, [e.loaded, e.total]);
-        let a = 0, b = 0;
-        for (const [l, t] of files.values()) { a += l; b += t; }
-        onProgress?.(a / b);
-      };
-      if (navigator.gpu) {
-        try { return await T.pipeline("automatic-speech-recognition", MODEL, { device: "webgpu", dtype: "fp32", progress_callback }); }
-        catch (e) { console.warn("WebGPU Whisper failed, using WASM", e); }
-      }
-      return T.pipeline("automatic-speech-recognition", MODEL, { progress_callback });
-    })();
-    asrPromise.catch(() => { asrPromise = null; });
-  }
-  return asrPromise;
-}
-
 /** Mono 16 kHz audio of the first `seconds` of a source. */
-async function audio16k(src, seconds, signal) {
+async function audio16k(src, seconds) {
   const n = Math.floor(seconds * RATE), out = new Float32Array(n);
   const as = new AudioStream(src, 0);
   try {
     let o = 0;
     while (o < n) {
-      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
       const [L, R] = await as.read(48000 * 5);
       for (let i = 0; i + 2 < L.length && o < n; i += 3) out[o++] = (L[i] + R[i] + L[i + 1] + R[i + 1] + L[i + 2] + R[i + 2]) / 6;
     }
@@ -94,16 +67,11 @@ export function pickWords(words) {
   return { start, end };
 }
 
-/** Find the intro in a host intro source. Returns { start, end, found: {start, end}, text }. */
-export async function findHostIntro(src, { onProgress, signal } = {}) {
+/** Find the intro in a host intro source and its transcript. Returns { start, end, found: {start, end} }. */
+export async function findHostIntro(src, transcript) {
   const dur = Math.min(src.duration, MAX_SECONDS);
-  onProgress?.({ phase: "model", frac: 0 });
-  const asr = await loadAsr((f) => onProgress?.({ phase: "model", frac: f }));
-  onProgress?.({ phase: "audio", frac: 0 });
-  const pcm = await audio16k(src, dur, signal);
-  onProgress?.({ phase: "listen", frac: 0 });
-  const r = await asr(pcm, { return_timestamps: "word", chunk_length_s: 30, stride_length_s: 5 });
-  const words = (r.chunks || []).filter((w) => w.timestamp && Number.isFinite(w.timestamp[0]));
+  const pcm = await audio16k(src, dur);
+  const words = transcript.filter((w) => w[2] <= dur).map(([, a, b, text]) => ({ text, timestamp: [a, b] }));
   const { start: si, end: ei } = pickWords(words);
   const sp = speechFrames(pcm);
   const at = (s) => Math.max(0, Math.min(sp.on.length - 1, Math.round(s * sp.fps)));
@@ -128,5 +96,5 @@ export async function findHostIntro(src, { onProgress, signal } = {}) {
     }
     end = Math.min(src.duration, last / sp.fps + 0.2);
   }
-  return { start, end, found: { start: si >= 0, end: ei >= 0 }, text: r.text || "" };
+  return { start, end, found: { start: si >= 0, end: ei >= 0 } };
 }
